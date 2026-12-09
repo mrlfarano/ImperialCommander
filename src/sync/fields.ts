@@ -1,5 +1,27 @@
 import { createHash } from "node:crypto";
+import type { Task } from "../schemas/index.js";
 import type { CanonicalFields } from "./tracker.js";
+
+/**
+ * A task as the common field model. Dependencies become syncIds; ones that point at tasks without
+ * a syncId (not synced) are left out so they never show up as a perpetual difference.
+ */
+export function taskToCanonical(
+  task: Task,
+  syncIdByTaskId: ReadonlyMap<string, string>,
+): CanonicalFields {
+  return {
+    title: task.title,
+    description: task.description,
+    status: task.status,
+    priority: task.priority,
+    // Native subtasks/parents are a later task (tracker-sync 18). Top-level tasks have none.
+    parent: undefined,
+    blockedBy: task.dependencies
+      .map((dependency) => syncIdByTaskId.get(String(dependency)))
+      .filter((id): id is string => id !== undefined),
+  };
+}
 
 /** CanonicalFields reduced to what is compared: same logical value, same shape, same bytes. */
 export interface NormalizedFields {

@@ -51,6 +51,12 @@ import {
   setStatusCommand,
   showTaskCommand,
 } from "../commands/tasks.js";
+import {
+  syncLinkCommand,
+  syncResolveCommand,
+  syncStatusCommand,
+  syncUnlinkCommand,
+} from "../commands/tracker-sync.js";
 import { tuiCommand } from "../commands/tui.js";
 import { undoCommand } from "../commands/undo.js";
 import { updateCommand, updateSubtaskCommand, updateTaskCommand } from "../commands/update.js";
@@ -444,11 +450,101 @@ export function createProgram(): Command {
     .option("--worktree <branch>", "Run each T3 Code thread in a worktree off this base branch")
     .option("--t3-provider <id>", "T3 Code provider instance for launched threads")
     .option("--t3-model <slug>", "T3 Code model for launched threads")
+    .option("--target <name>", "Two-way sync with a tracker target from integrations.trackers")
+    .option("--all-tags", "With --target: sync every tag the target maps")
+    .option("--direction <direction>", "With --target: both, push, or pull")
     .option("--json", "Print JSON")
     .action(async (options: Parameters<typeof syncCommand>[0]) => {
       const globalOptions = collectGlobalOptions(program);
       console.log(
         await syncCommand({
+          ...options,
+          file: globalOptions.file,
+          tag: globalOptions.tag,
+        }),
+      );
+    });
+
+  program
+    .command("sync-status")
+    .description("Show tracker targets, linked tasks, conflicts and unfinished creates")
+    .option("--target <name>", "Only this tracker target")
+    .option("--project-root <path>", "Project root holding the config and sync state")
+    .option("--json", "Print JSON")
+    .action(async (options: { target?: string; projectRoot?: string; json?: boolean }) => {
+      const globalOptions = collectGlobalOptions(program);
+      console.log(
+        await syncStatusCommand({ ...options, file: globalOptions.file, tag: globalOptions.tag }),
+      );
+    });
+
+  program
+    .command("sync-resolve")
+    .description("Settle a sync conflict by keeping ImpCom's value or the tracker's")
+    .argument("<taskId>", "Task id")
+    .requiredOption("--target <name>", "Tracker target")
+    .requiredOption("--take <side>", "local or remote")
+    .option("--field <field>", "Only this field (default: every conflicting field)")
+    .option("--project-root <path>", "Project root holding the config and sync state")
+    .action(
+      async (
+        taskId: string,
+        options: { target: string; take: "local" | "remote"; field?: string; projectRoot?: string },
+      ) => {
+        const globalOptions = collectGlobalOptions(program);
+        console.log(
+          await syncResolveCommand(taskId, {
+            ...options,
+            file: globalOptions.file,
+            tag: globalOptions.tag,
+          }),
+        );
+      },
+    );
+
+  program
+    .command("sync-link")
+    .description("Link a task to an existing tracker issue")
+    .argument("<taskId>", "Task id")
+    .argument("<externalId>", "The tracker's id for the issue")
+    .requiredOption("--target <name>", "Tracker target")
+    .option("--key <key>", "Human-readable issue key, such as PROJ-12")
+    .option("--url <url>", "Issue URL")
+    .option("--prefer <side>", "Whose values win on the first sync: remote (default) or local")
+    .option("--project-root <path>", "Project root holding the config and sync state")
+    .action(
+      async (
+        taskId: string,
+        externalId: string,
+        options: {
+          target: string;
+          key?: string;
+          url?: string;
+          prefer?: "local" | "remote";
+          projectRoot?: string;
+        },
+      ) => {
+        const globalOptions = collectGlobalOptions(program);
+        console.log(
+          await syncLinkCommand(taskId, externalId, {
+            ...options,
+            file: globalOptions.file,
+            tag: globalOptions.tag,
+          }),
+        );
+      },
+    );
+
+  program
+    .command("sync-unlink")
+    .description("Stop syncing a task with its tracker issue; neither side is changed")
+    .argument("<taskId>", "Task id")
+    .requiredOption("--target <name>", "Tracker target")
+    .option("--project-root <path>", "Project root holding the config and sync state")
+    .action(async (taskId: string, options: { target: string; projectRoot?: string }) => {
+      const globalOptions = collectGlobalOptions(program);
+      console.log(
+        await syncUnlinkCommand(taskId, {
           ...options,
           file: globalOptions.file,
           tag: globalOptions.tag,

@@ -1,4 +1,5 @@
 import { FileTaskRepository } from "../storage/index.js";
+import type { SyncDirection } from "../sync/engine.js";
 import {
   type SyncCommandRunner,
   type SyncProviderName,
@@ -6,6 +7,7 @@ import {
   runExternalSync,
 } from "../sync/sync.js";
 import type { TaskCommandOptions } from "./tasks.js";
+import { targetSyncCommand } from "./tracker-sync.js";
 
 export interface SyncCommandOptions extends TaskCommandOptions {
   provider?: SyncProviderName;
@@ -24,9 +26,30 @@ export interface SyncCommandOptions extends TaskCommandOptions {
   t3Provider?: string;
   t3Model?: string;
   commandRunner?: SyncCommandRunner;
+  /** A tracker target from integrations.trackers; replaces --provider. */
+  target?: string;
+  /** With --target: every tag the target maps (or every tag, when it maps "*"). */
+  allTags?: boolean;
+  direction?: SyncDirection;
 }
 
 export async function syncCommand(options: SyncCommandOptions = {}): Promise<string> {
+  if (options.target) {
+    return targetSyncCommand({
+      target: options.target,
+      tag: options.tag,
+      allTags: options.allTags,
+      direction: options.direction,
+      dryRun: options.dryRun,
+      write: options.write,
+      json: options.json,
+      file: options.file,
+      projectRoot: options.projectRoot,
+    });
+  }
+  if (options.allTags || options.direction) {
+    throw new Error("--all-tags and --direction need --target.");
+  }
   const provider = options.provider ?? "local";
   const repository = new FileTaskRepository({
     storePath: options.file,
