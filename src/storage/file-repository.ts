@@ -44,11 +44,12 @@ export class FileTaskRepository implements TaskRepository {
       throw new Error(`Task "${String(task.id)}" already exists.`);
     }
 
+    const created = { ...task, updatedAt: task.updatedAt ?? this.timestamp() };
     const nextStore = {
       ...store,
       [tag]: {
         ...tagStore,
-        tasks: [...tagStore.tasks, task],
+        tasks: [...tagStore.tasks, created],
       },
     };
 
@@ -65,7 +66,7 @@ export class FileTaskRepository implements TaskRepository {
       }),
     );
 
-    return task;
+    return created;
   }
 
   async update(
@@ -81,7 +82,10 @@ export class FileTaskRepository implements TaskRepository {
         return task;
       }
 
-      updatedTask = { ...task, ...patch, id: task.id };
+      // An explicit patch.updatedAt wins (sync applying a remote edit); touch:false leaves it alone.
+      const updatedAt =
+        patch.updatedAt ?? (options.touch === false ? task.updatedAt : this.timestamp());
+      updatedTask = { ...task, ...patch, id: task.id, updatedAt };
       return updatedTask;
     });
 
@@ -238,6 +242,10 @@ export class FileTaskRepository implements TaskRepository {
     const tagStore = store[tag] ?? createTaskTagStore([]);
 
     return { store, tag, tagStore };
+  }
+
+  private timestamp(): string {
+    return (this.options.now ?? new Date()).toISOString();
   }
 
   private resolveTag(options: RepositoryTagOptions = {}): string {
