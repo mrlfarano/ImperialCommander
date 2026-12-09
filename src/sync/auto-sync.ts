@@ -1,9 +1,18 @@
-import { dirname, resolve, sep } from "node:path";
+import { resolve, sep } from "node:path";
 import { getConfig } from "../config/config-manager.js";
 import { DEFAULT_CONFIG_DIR_NAME } from "../config/paths.js";
 import type { StorageChangeEvent, TaskRepository, TaskStoreOptions } from "../storage/index.js";
 import { DEFAULT_TASK_TAG } from "../storage/index.js";
+import { hasTrackerAdapter } from "./registry.js";
+import { syncTarget } from "./run-target.js";
 import { runExternalSync } from "./sync.js";
+import { parseTrackerTargets, selectorForTag } from "./targets.js";
+
+/**
+ * Best-effort sync after local task writes, debounced per (project, tag). Runs Hermes Kanban when
+ * enabled, and every tracker target with `autoSync: true` that maps the written tag. Never breaks
+ * the write that triggered it, and never reacts to writes made by sync itself (echo suppression).
+ */
 
 interface AutoSyncOptions extends TaskStoreOptions {
   currentTag?: string;
@@ -27,7 +36,7 @@ const autoSyncOperations = new Set([
   "undo.applied",
 ]);
 
-export function queueHermesKanbanAutoSync(
+export function queueAutoSync(
   repository: TaskRepository,
   options: AutoSyncOptions,
   event: StorageChangeEvent,
@@ -65,7 +74,7 @@ export function queueHermesKanbanAutoSync(
   );
 }
 
-export async function flushHermesKanbanAutoSyncs(): Promise<void> {
+export async function flushAutoSyncs(): Promise<void> {
   const keys = Array.from(pending.keys());
   for (const key of keys) {
     const timer = timers.get(key);
@@ -76,6 +85,11 @@ export async function flushHermesKanbanAutoSyncs(): Promise<void> {
     await flushOne(key);
   }
 }
+
+/** @deprecated Use queueAutoSync. Kept for existing callers. */
+export const queueHermesKanbanAutoSync = queueAutoSync;
+/** @deprecated Use flushAutoSyncs. Kept for existing callers. */
+export const flushHermesKanbanAutoSyncs = flushAutoSyncs;
 
 async function flushOne(key: string): Promise<void> {
   const item = pending.get(key);
@@ -91,21 +105,38 @@ async function flushOne(key: string): Promise<void> {
   });
   const hermesKanban = config.integrations.hermesKanban;
 
-  if (!hermesKanban.enabled || !hermesKanban.autoSync) {
-    return;
+  if (hermesKanban.enabled && hermesKanban.autoSync) {
+    await runExternalSync(item.repository, {
+      provider: "hermes-kanban",
+      projectRoot: item.projectRoot,
+      tag: item.tag,
+      dryRun: false,
+      board: hermesKanban.board,
+      scope: hermesKanban.scope,
+      assignee: hermesKanban.assignee ?? undefined,
+      goal: hermesKanban.goal,
+      hermesCommand: hermesKanban.hermesCommand,
+    }).catch(() => undefined);
   }
 
-  await runExternalSync(item.repository, {
-    provider: "hermes-kanban",
-    projectRoot: item.projectRoot,
-    tag: item.tag,
-    dryRun: false,
-    board: hermesKanban.board,
-    scope: hermesKanban.scope,
-    assignee: hermesKanban.assignee ?? undefined,
-    goal: hermesKanban.goal,
-    hermesCommand: hermesKanban.hermesCommand,
-  });
+  const { targets } = parseTrackerTargets(config.integrations.trackers);
+  for (const target of targets) {
+    if (
+      !target.enabled ||
+      !target.autoSync ||
+      !selectorForTag(target, item.tag) ||
+      !hasTrackerAdapter(target.provider)
+    ) {
+      continue;
+    }
+    // Each target is independent: one failing tracker must not stop the others.
+    await syncTarget({
+      projectRoot: item.projectRoot,
+      repository: item.repository,
+      targetName: target.name,
+      tag: item.tag,
+    }).catch(() => undefined);
+  }
 }
 
 function resolveAutoSyncProjectRoot(options: AutoSyncOptions): string | undefined {

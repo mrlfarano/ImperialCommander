@@ -53,6 +53,12 @@ export const projectConfigSchema = z.object({
   }),
   integrations: z.object({
     hermesKanban: hermesKanbanIntegrationSchema,
+    /**
+     * Tracker sync targets by name. Deliberately loose here: each target is validated on its own
+     * by parseTrackerTargets (src/sync/targets.ts), so one bad target cannot make the whole config
+     * invalid, which would otherwise reset every setting (models included) to defaults.
+     */
+    trackers: z.record(z.unknown()),
   }),
 });
 
@@ -125,6 +131,7 @@ export const defaultConfig: ProjectConfig = {
       assignee: null,
       goal: false,
     },
+    trackers: {},
   },
 };
 
