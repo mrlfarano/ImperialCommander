@@ -41,6 +41,8 @@ export interface JiraConnection {
   cloudId?: string;
   accountId: string;
   displayName?: string;
+  /** The account's profile time zone. JQL dates are read in it. */
+  timeZone?: string;
 }
 
 export interface JiraRequestOptions {
@@ -219,13 +221,20 @@ export class JiraClient {
     cloudId?: string,
   ): Promise<JiraConnection> {
     try {
-      const me = await this.send<{ accountId: string; displayName?: string }>(
+      const me = await this.send<{ accountId: string; displayName?: string; timeZone?: string }>(
         baseUrl,
         "GET",
         "/rest/api/3/myself",
         {},
       );
-      return { mode, baseUrl, cloudId, accountId: me.accountId, displayName: me.displayName };
+      return {
+        mode,
+        baseUrl,
+        cloudId,
+        accountId: me.accountId,
+        displayName: me.displayName,
+        timeZone: me.timeZone,
+      };
     } catch (error) {
       if (error instanceof JiraApiError && [401, 403, 404].includes(error.status)) {
         throw new JiraAuthError(
