@@ -1,0 +1,569 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Imperial Commander: one JSON plan for your terminal and your agent</title>
+  <meta name="description" content="Imperial Commander keeps tasks and dependencies in one readable JSON file that the impcom CLI and an MCP server both read. Install from npm and try a real release plan without an API key.">
+  <meta name="theme-color" content="#0b1e25">
+  <link rel="canonical" href="https://mrlfarano.github.io/ImperialCommander/">
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/style.css">
+  <meta property="og:title" content="Imperial Commander">
+  <meta property="og:description" content="One JSON plan for your terminal and your agent. Tasks, dependencies, and a next task with a reason.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://mrlfarano.github.io/ImperialCommander/">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to main content</a>
+
+  <header class="top">
+    <div class="bar">
+      <a class="wordmark" href="./">Imperial Commander</a>
+      <nav aria-label="Sections">
+        <ul>
+          <li><a href="#quickstart">Quickstart</a></li>
+          <li><a href="#release">Release example</a></li>
+          <li><a href="#agents">Agents</a></li>
+          <li><a href="#versions">Versions</a></li>
+          <li><a href="#help">Help</a></li>
+          <li><a href="#contribute">Contribute</a></li>
+          <li><a href="https://github.com/mrlfarano/ImperialCommander">GitHub</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="cover" aria-labelledby="top-title">
+      <div class="cover-body">
+        <h1 id="top-title">One JSON plan for your terminal and your agent</h1>
+        <p>Keep tasks and dependencies in one readable file. Your CLI and MCP client read it and agree on the next task, with the reason.</p>
+
+        <div class="cover-terms">
+          <figure class="term" data-copy data-label="install commands">
+            <figcaption><span>Install (Node.js 22 or newer)</span></figcaption>
+            <div class="lines">
+              <code class="c">npm install -g imperial-commander</code>
+              <code class="c">impcom --help</code>
+            </div>
+          </figure>
+          <figure class="term" data-copy data-label="next command">
+            <figcaption><span>Ask for the next task in the example plan</span></figcaption>
+            <div class="lines">
+              <code class="c">impcom --file example.json next</code>
+              <code class="o hit">3: Write the changelog</code>
+              <code class="o">Selected high priority task with all dependencies satisfied.</code>
+            </div>
+          </figure>
+        </div>
+
+        <p class="cover-actions"><a class="button" href="#quickstart">Run the quickstart without an API key</a></p>
+      </div>
+    </section>
+
+    <section id="quickstart" aria-labelledby="h-quickstart">
+      <div class="wrap">
+        <h2 id="h-quickstart">Try it without an API key</h2>
+        <div class="body">
+          <p>Download the sample release plan into an empty folder. Once installed, the CLI reads and updates this file locally.</p>
+
+          <ol class="steps">
+            <li>
+              <h3>Download the example plan</h3>
+              <figure class="term" data-copy data-label="download command">
+                <figcaption><span>Terminal</span></figcaption>
+                <div class="lines">
+                  <code class="c">curl -fsSLO https://mrlfarano.github.io/ImperialCommander/example.json</code>
+                </div>
+              </figure>
+              <p class="small">Or <a href="example.json" download>download example.json</a> from this page.</p>
+            </li>
+            <li>
+              <h3>See the whole plan</h3>
+              <figure class="term" data-copy data-label="list command">
+                <figcaption><span>Terminal</span></figcaption>
+                <div class="lines">
+                  <code class="c">impcom --file example.json list</code>
+                  <code class="o">1 [done] (high) Freeze release scope deps:0 subtasks:0</code>
+                  <code class="o">2 [done] (high) Fix failing CI on main deps:0 subtasks:0</code>
+                  <code class="o">3 [pending] (high) Write the changelog deps:1 subtasks:0</code>
+                  <code class="o">4 [pending] (medium) Update docs for new flags deps:1 subtasks:0</code>
+                  <code class="o">5 [pending] (high) Cut the release candidate deps:2 subtasks:0</code>
+                  <code class="o">6 [pending] (high) Smoke-test the candidate deps:1 subtasks:0</code>
+                  <code class="o">7 [pending] (high) Publish to npm deps:1 subtasks:0</code>
+                  <code class="o">8 [pending] (low) Announce the release deps:1 subtasks:0</code>
+                </div>
+              </figure>
+            </li>
+            <li>
+              <h3>Ask what to work on next</h3>
+              <figure class="term" data-copy data-label="next command">
+                <figcaption><span>Terminal</span></figcaption>
+                <div class="lines">
+                  <code class="c">impcom --file example.json next</code>
+                  <code class="o hit">3: Write the changelog</code>
+                  <code class="o">Selected high priority task with all dependencies satisfied.</code>
+                </div>
+              </figure>
+              <p>Task 4 is also ready, but it is medium priority. Task 5 is high priority but waits on task 3.</p>
+            </li>
+            <li>
+              <h3>Finish a task and ask again</h3>
+              <figure class="term" data-copy data-label="set-status and next commands">
+                <figcaption><span>Terminal</span></figcaption>
+                <div class="lines">
+                  <code class="c">impcom --file example.json set-status 3 done</code>
+                  <code class="o">Task 3 status set to done.</code>
+                  <code class="c">impcom --file example.json next</code>
+                  <code class="o hit">5: Cut the release candidate</code>
+                  <code class="o">Selected high priority task with all dependencies satisfied.</code>
+                </div>
+              </figure>
+              <p>Finishing task 3 unblocked task 5. The file on disk changed, so a second terminal or an agent sees the same state.</p>
+            </li>
+            <li>
+              <h3>Read the details of a task</h3>
+              <figure class="term" data-copy data-label="show command">
+                <figcaption><span>Terminal</span></figcaption>
+                <div class="lines">
+                  <code class="c">impcom --file example.json show 5</code>
+                  <code class="o">5: Cut the release candidate</code>
+                  <code class="o">Status: pending</code>
+                  <code class="o">Priority: high</code>
+                  <code class="o">Dependencies: 2, 3</code>
+                  <code class="o gap"></code>
+                  <code class="o">Build and tag 0.3.0-rc.1 from a green main.</code>
+                  <code class="o">Bump the version, run the full build, and tag the commit.</code>
+                </div>
+              </figure>
+            </li>
+            <li>
+              <h3>Make it your project's plan</h3>
+              <figure class="term" data-copy data-label="project plan commands">
+                <figcaption><span>Terminal, from your project folder</span></figcaption>
+                <div class="lines">
+                  <code class="c">mkdir -p .imperial-commander/tasks</code>
+                  <code class="c">cp example.json .imperial-commander/tasks/tasks.json</code>
+                  <code class="c">impcom next</code>
+                </div>
+              </figure>
+              <p>Edit titles, priorities, and dependencies in a text editor. Commands then find the plan without <code>--file</code>, and so does the MCP server.</p>
+            </li>
+          </ol>
+
+          <p class="note">Put <code>--file</code> before the command name. <code>set-status</code> writes to your copy of <code>example.json</code>, so download it again to start over.</p>
+
+          <h3>What a task looks like</h3>
+          <p>The example holds one tag named <code>master</code> with a list of tasks. Each task needs <code>id</code>, <code>title</code>, <code>description</code>, <code>details</code>, <code>testStrategy</code>, <code>status</code>, and <code>priority</code>. The <code>dependencies</code> list holds the ids that must be done first.</p>
+          <figure class="term">
+            <figcaption><span>Task 3 from example.json</span></figcaption>
+            <div class="lines">
+              <code class="o">{</code>
+              <code class="o">  "id": 3,</code>
+              <code class="o">  "title": "Write the changelog",</code>
+              <code class="o">  "status": "pending",</code>
+              <code class="o">  "priority": "high",</code>
+              <code class="o">  "dependencies": [1],</code>
+              <code class="o">  "description": "...", "details": "...",</code>
+              <code class="o">  "testStrategy": "...", "subtasks": []</code>
+              <code class="o">}</code>
+            </div>
+          </figure>
+          <p class="small">Valid statuses are pending, in-progress, review, done, deferred, and cancelled. Priorities are high, medium, and low.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="release" aria-labelledby="h-release">
+      <div class="wrap">
+        <h2 id="h-release">Follow a release from scope freeze to publish</h2>
+        <div class="body">
+          <p>The example plan is the workstream for a 0.3.0 release: eight tasks, one chain of dependencies from the candidate build to the announcement, and a docs task on the side. Choose a point in the release to see what <code>next</code> returns and why. Each point continues from the one before it.</p>
+
+          <fieldset class="stages">
+            <legend>Point in the release</legend>
+            <input type="radio" name="stage" id="st1" checked>
+            <input type="radio" name="stage" id="st2">
+            <input type="radio" name="stage" id="st3">
+            <input type="radio" name="stage" id="st4">
+            <input type="radio" name="stage" id="st5">
+            <div class="seg">
+              <label for="st1">Scope frozen, CI fixed</label>
+              <label for="st2">Changelog written</label>
+              <label for="st3">Candidate cut</label>
+              <label for="st4">Smoke test passed</label>
+              <label for="st5">Published</label>
+            </div>
+
+            <div class="panel p1">
+              <div>
+                <h3>Scope frozen, CI fixed</h3>
+                <figure class="term" data-copy data-label="first next command">
+                  <figcaption><span>Terminal</span></figcaption>
+                  <div class="lines">
+                    <code class="c">impcom --file example.json next</code>
+                    <code class="o hit">3: Write the changelog</code>
+                    <code class="o">Selected high priority task with all dependencies satisfied.</code>
+                  </div>
+                </figure>
+                <p>Tasks 1 and 2 are done. Tasks 3 and 4 are both ready. Task 3 wins because it is high priority and task 4 is medium. Task 5 needs task 3 first.</p>
+              </div>
+              <ol class="trail">
+                <li class="done"><span class="title">1. Freeze release scope</span><span class="meta"><span class="state">Done.</span> High priority.</span></li>
+                <li class="done"><span class="title">2. Fix failing CI on main</span><span class="meta"><span class="state">Done.</span> High priority.</span></li>
+                <li class="next"><span class="title">3. Write the changelog</span><span class="meta"><span class="state">Next.</span> High priority, all dependencies done.</span></li>
+                <li class="ready"><span class="title">4. Update docs for new flags</span><span class="meta"><span class="state">Ready.</span> Medium priority, so it waits its turn.</span></li>
+                <li class="wait"><span class="title">5. Cut the release candidate</span><span class="meta"><span class="state">Waiting</span> on task 3.</span></li>
+                <li class="wait"><span class="title">6. Smoke-test the candidate</span><span class="meta"><span class="state">Waiting</span> on task 5.</span></li>
+                <li class="wait"><span class="title">7. Publish to npm</span><span class="meta"><span class="state">Waiting</span> on task 6.</span></li>
+                <li class="wait"><span class="title">8. Announce the release</span><span class="meta"><span class="state">Waiting</span> on task 7.</span></li>
+              </ol>
+            </div>
+
+            <div class="panel p2">
+              <div>
+                <h3>Changelog written</h3>
+                <figure class="term" data-copy data-label="second set of commands">
+                  <figcaption><span>Terminal</span></figcaption>
+                  <div class="lines">
+                    <code class="c">impcom --file example.json set-status 3 done</code>
+                    <code class="o">Task 3 status set to done.</code>
+                    <code class="c">impcom --file example.json next</code>
+                    <code class="o hit">5: Cut the release candidate</code>
+                    <code class="o">Selected high priority task with all dependencies satisfied.</code>
+                  </div>
+                </figure>
+                <p>Task 5 needed tasks 2 and 3, and both are done now. It is high priority, so it still comes before the medium priority docs task.</p>
+              </div>
+              <ol class="trail">
+                <li class="done"><span class="title">1. Freeze release scope</span><span class="meta"><span class="state">Done.</span> High priority.</span></li>
+                <li class="done"><span class="title">2. Fix failing CI on main</span><span class="meta"><span class="state">Done.</span> High priority.</span></li>
+                <li class="done"><span class="title">3. Write the changelog</span><span class="meta"><span class="state">Done.</span> High priority.</span></li>
+                <li class="ready"><span class="title">4. Update docs for new flags</span><span class="meta"><span class="state">Ready.</span> Medium priority, so it waits its turn.</span></li>
+                <li class="next"><span class="title">5. Cut the release candidate</span><span class="meta"><span class="state">Next.</span> High priority, all dependencies done.</span></li>
+                <li class="wait"><span class="title">6. Smoke-test the candidate</span><span class="meta"><span class="state">Waiting</span> on task 5.</span></li>
+                <li class="wait"><span class="title">7. Publish to npm</span><span class="meta"><span class="state">Waiting</span> on task 6.</span></li>
+                <li class="wait"><span class="title">8. Announce the release</span><span class="meta"><span class="state">Waiting</span> on task 7.</span></li>
+              </ol>
+            </div>
+
+            <div class="panel p3">
+              <div>
+                <h3>Candidate cut</h3>
+                <figure class="term" data-copy data-label="third set of commands">
+                  <figcaption><span>Terminal</span></figcaption>
+                  <div class="lines">
+                    <code class="c">impcom --file example.json set-status 5 done</code>
+                    <code class="o">Task 5 status set to done.</code>
+                    <code class="c">impcom --file example.json next</code>
+                    <code class="o hit">6: Smoke-test the candidate</code>
+                    <code class="o">Selected high priority task with all dependencies satisfied.</code>
+                  </div>
+                </figure>
+                <p>Task 6 depends only on task 5. Each step of the release chain unlocks the one after it.</p>
+              </div>
+              <ol class="trail">
+                <li class="done"><span class="title">1. Freeze release scope</span><span class="meta"><span class="state">Done.</span> High priority.</span></li>
+                <li class="done"><span class="title">2. Fix failing CI on main</span><span class="meta"><span class="state">Done.</span> High priority.</span></li>
+                <li class="done"><span class="title">3. Write the changelog</span><span class="meta"><span class="state">Done.</span> High priority.</span></li>
+                <li class="ready"><span class="title">4. Update docs for new flags</span><span class="meta"><span class="state">Ready.</span> Medium priority, so it waits its turn.</span></li>
+                <li class="done"><span class="title">5. Cut the release candidate</span><span class="meta"><span class="state">Done.</span> High priority.</span></li>
+                <li class="next"><span class="title">6. Smoke-test the candidate</span><span class="meta"><span class="state">Next.</span> High priority, all dependencies done.</span></li>
+                <li class="wait"><span class="title">7. Publish to npm</span><span class="meta"><span class="state">Waiting</span> on task 6.</span></li>
+                <li class="wait"><span class="title">8. Announce the release</span><span class="meta"><span class="state">Waiting</span> on task 7.</span></li>
+              </ol>
+            </div>
+
+            <div class="panel p4">
+              <div>
+                <h3>Smoke test passed</h3>
+                <figure class="term" data-copy data-label="fourth set of commands">
+                  <figcaption><span>Terminal</span></figcaption>
+                  <div class="lines">
+                    <code class="c">impcom --file example.json set-status 6 done</code>
+                    <code class="o">Task 6 status set to done.</code>
+                    <code class="c">impcom --file example.json next</code>
+                    <code class="o hit">7: Publish to npm</code>
+                    <code class="o">Selected high priority task with all dependencies satisfied.</code>
+                  </div>
+                </figure>
+                <p>Publishing is the last high priority task, and it is ready.</p>
+              </div>
+              <ol class="trail">
+                <li class="done"><span class="title">1. Freeze release scope</span><span class="meta"><span class="state">Done.</span> High priority.</span></li>
+                <li class="done"><span class="title">2. Fix failing CI on main</span><span class="meta"><span class="state">Done.</span> High priority.</span></li>
+                <li class="done"><span class="title">3. Write the changelog</span><span class="meta"><span class="state">Done.</span> High priority.</span></li>
+                <li class="ready"><span class="title">4. Update docs for new flags</span><span class="meta"><span class="state">Ready.</span> Medium priority, so it waits its turn.</span></li>
+                <li class="done"><span class="title">5. Cut the release candidate</span><span class="meta"><span class="state">Done.</span> High priority.</span></li>
+                <li class="done"><span class="title">6. Smoke-test the candidate</span><span class="meta"><span class="state">Done.</span> High priority.</span></li>
+                <li class="next"><span class="title">7. Publish to npm</span><span class="meta"><span class="state">Next.</span> High priority, all dependencies done.</span></li>
+                <li class="wait"><span class="title">8. Announce the release</span><span class="meta"><span class="state">Waiting</span> on task 7.</span></li>
+              </ol>
+            </div>
+
+            <div class="panel p5">
+              <div>
+                <h3>Published</h3>
+                <figure class="term" data-copy data-label="fifth set of commands">
+                  <figcaption><span>Terminal</span></figcaption>
+                  <div class="lines">
+                    <code class="c">impcom --file example.json set-status 7 done</code>
+                    <code class="o">Task 7 status set to done.</code>
+                    <code class="c">impcom --file example.json next</code>
+                    <code class="o hit">4: Update docs for new flags</code>
+                    <code class="o">Selected medium priority task with all dependencies satisfied.</code>
+                  </div>
+                </figure>
+                <p>The release is out. Tasks 4 and 8 are both ready, and the medium priority docs task goes before the low priority announcement. When every task is done, <code>next</code> prints <code>No actionable task found.</code></p>
+              </div>
+              <ol class="trail">
+                <li class="done"><span class="title">1. Freeze release scope</span><span class="meta"><span class="state">Done.</span> High priority.</span></li>
+                <li class="done"><span class="title">2. Fix failing CI on main</span><span class="meta"><span class="state">Done.</span> High priority.</span></li>
+                <li class="done"><span class="title">3. Write the changelog</span><span class="meta"><span class="state">Done.</span> High priority.</span></li>
+                <li class="next"><span class="title">4. Update docs for new flags</span><span class="meta"><span class="state">Next.</span> Medium priority, all dependencies done.</span></li>
+                <li class="done"><span class="title">5. Cut the release candidate</span><span class="meta"><span class="state">Done.</span> High priority.</span></li>
+                <li class="done"><span class="title">6. Smoke-test the candidate</span><span class="meta"><span class="state">Done.</span> High priority.</span></li>
+                <li class="done"><span class="title">7. Publish to npm</span><span class="meta"><span class="state">Done.</span> High priority.</span></li>
+                <li class="ready"><span class="title">8. Announce the release</span><span class="meta"><span class="state">Ready.</span> Low priority, so it waits its turn.</span></li>
+              </ol>
+            </div>
+          </fieldset>
+
+          <h3>How the next task is chosen</h3>
+          <ul>
+            <li>Only pending and in-progress tasks count, and only when every dependency is done.</li>
+            <li>Higher priority comes first.</li>
+            <li>At the same priority, a task already in progress comes before a pending one, then the lower id wins.</li>
+            <li>The reason names the priority and confirms the dependencies are satisfied.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section id="agents" aria-labelledby="h-agents">
+      <div class="wrap">
+        <h2 id="h-agents">Let your agent work the same plan</h2>
+        <div class="body">
+          <p><code>impcom-mcp</code> is an MCP server that runs over stdio and calls the same task logic as the CLI. An agent calls <code>next</code>, reads the reason, does the work, and calls <code>set-status</code>. The file you read in your terminal is the file your agent updates.</p>
+
+          <figure class="term" data-copy data-label="MCP setup command">
+            <figcaption><span>Add the server to Claude Code, from your project folder</span></figcaption>
+            <div class="lines">
+              <code class="c">claude mcp add --transport stdio imperial-commander -- impcom-mcp</code>
+            </div>
+          </figure>
+
+          <p>Version 0.2.1 exposes seven tools: <code>list</code>, <code>next</code>, <code>get-task</code>, <code>set-status</code>, <code>update-subtask</code>, <code>parse-spec</code>, and <code>expand</code>. The server reads the plan from the folder where your client launches it. Any tool also accepts a <code>file</code> argument with a path to a task file, such as the example.</p>
+
+          <figure class="term">
+            <figcaption><span>Reply to the next tool for the example plan</span></figcaption>
+            <div class="lines">
+              <code class="o">{</code>
+              <code class="o">  "success": true,</code>
+              <code class="o">  "data": "3: Write the changelog\nSelected high priority task with all dependencies satisfied.",</code>
+              <code class="o">  "meta": { "version": "0.2.1" }</code>
+              <code class="o">}</code>
+            </div>
+          </figure>
+
+          <p class="small">If your MCP client supports sampling, tools that need a model, such as <code>parse-spec</code>, can use the model of your host session instead of a separate API key.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="versions" aria-labelledby="h-versions">
+      <div class="wrap">
+        <h2 id="h-versions">Know what the npm package includes</h2>
+        <div class="body">
+          <p>This walkthrough was tested with npm version 0.2.1. Run <code>impcom --version</code> to check yours. Reading and updating a task file works with no provider. Creating tasks is where the published release and the main branch differ.</p>
+
+          <div class="table-wrap">
+            <table>
+              <caption>Working without a provider</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Command</th>
+                  <th scope="col">npm 0.2.1</th>
+                  <th scope="col">Source on main</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row"><code>list</code>, <code>next</code>, <code>show</code>, <code>set-status</code></th>
+                  <td>Work with a task file</td>
+                  <td>Work with a task file</td>
+                </tr>
+                <tr>
+                  <th scope="row"><code>add-task</code></th>
+                  <td>Task assessment is unavailable in this CLI version.</td>
+                  <td><code>--no-ai</code> adds a task with your priority, or medium by default</td>
+                </tr>
+                <tr>
+                  <th scope="row"><code>parse-spec</code></th>
+                  <td>Task assessment is unavailable in this CLI version.</td>
+                  <td>Falls back to default assessment with no provider</td>
+                </tr>
+                <tr>
+                  <th scope="row"><code>init --minimal</code></th>
+                  <td>Not available</td>
+                  <td>Creates config, runtime state, the task directory, and ignore entries</td>
+                </tr>
+                <tr>
+                  <th scope="row"><code>init --from-task-master</code></th>
+                  <td>Not available</td>
+                  <td>Imports a Task Master plan</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <p>To try the planning commands from the main branch, build the CLI from source.</p>
+
+          <figure class="term" data-copy data-label="build from source commands">
+            <figcaption><span>Build from source</span></figcaption>
+            <div class="lines">
+              <code class="c">git clone https://github.com/mrlfarano/ImperialCommander.git</code>
+              <code class="c">cd ImperialCommander</code>
+              <code class="c">npm ci</code>
+              <code class="c">npm run build</code>
+              <code class="c">node dist/impcom.js --help</code>
+            </div>
+          </figure>
+
+          <p>From your own project folder, run the same file by path, for example <code>node ../ImperialCommander/dist/impcom.js init --minimal</code>.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="help" aria-labelledby="h-help">
+      <div class="wrap">
+        <h2 id="h-help">Get help or report a problem</h2>
+        <div class="body">
+          <p>GitHub Issues is the place for questions, bugs, and ideas. A short reproduction gets you an answer sooner.</p>
+
+          <ol class="steps">
+            <li>
+              <h3>Search first</h3>
+              <p><a href="https://github.com/mrlfarano/ImperialCommander/issues?q=is%3Aissue">Search all issues</a>, open and closed, for your error text or command name. A fix may already be on main.</p>
+            </li>
+            <li>
+              <h3>Collect the details</h3>
+              <figure class="term" data-copy data-label="diagnostic commands">
+                <figcaption><span>Terminal</span></figcaption>
+                <div class="lines">
+                  <code class="c">impcom --version</code>
+                  <code class="c">node --version</code>
+                </div>
+              </figure>
+            </li>
+            <li>
+              <h3>Open an issue with a reproduction</h3>
+              <p><a href="https://github.com/mrlfarano/ImperialCommander/issues/new?title=Bug%3A%20&amp;body=%2A%2AWhat%20I%20ran%2A%2A%0A%0A%60%60%60%0Aimpcom%20...%0A%60%60%60%0A%0A%2A%2AWhat%20I%20expected%2A%2A%0A%0A%0A%2A%2AWhat%20happened%2A%2A%0A%0A%0A%2A%2AVersions%2A%2A%0A%0A-%20impcom%20--version%3A%0A-%20node%20--version%3A%0A-%20OS%3A%0A%0A%2A%2ASmallest%20task%20file%20that%20shows%20it%2A%2A%20%28remove%20anything%20private%29%0A%0A">Open a new issue</a> with a form that is already laid out. Include:</p>
+              <ul>
+                <li>The exact command you ran and the output you got.</li>
+                <li>What you expected instead.</li>
+                <li>Your impcom and Node.js versions, and your operating system.</li>
+                <li>The smallest task file that shows the problem. Remove anything private first.</li>
+              </ul>
+              <p class="small">Never paste API keys. Imperial Commander reads them from environment variables and does not store them in project files.</p>
+            </li>
+          </ol>
+        </div>
+      </div>
+    </section>
+
+    <section id="contribute" aria-labelledby="h-contribute">
+      <div class="wrap">
+        <h2 id="h-contribute">Contribute a fix</h2>
+        <div class="body">
+          <p>The route is fork, branch, check locally, open a pull request, and watch CI. The commands use the <a href="https://cli.github.com/manual/">GitHub CLI</a>. The same steps work in the GitHub web interface.</p>
+
+          <ol class="steps">
+            <li>
+              <h3>Fork and clone</h3>
+              <figure class="term" data-copy data-label="fork commands">
+                <figcaption><span>Terminal</span></figcaption>
+                <div class="lines">
+                  <code class="c">gh repo fork mrlfarano/ImperialCommander --clone</code>
+                  <code class="c">cd ImperialCommander</code>
+                </div>
+              </figure>
+              <p class="small">Your fork becomes <code>origin</code> and the original repository becomes <code>upstream</code>. See <a href="https://cli.github.com/manual/gh_repo_fork">gh repo fork</a>.</p>
+            </li>
+            <li>
+              <h3>Create a branch</h3>
+              <figure class="term" data-copy data-label="branch command">
+                <figcaption><span>Terminal</span></figcaption>
+                <div class="lines">
+                  <code class="c">git switch -c fix/describe-the-change</code>
+                </div>
+              </figure>
+            </li>
+            <li>
+              <h3>Run the checks CI runs</h3>
+              <p>Use Node.js 22, as in <code>.nvmrc</code>. Run <code>npm run dev -- --help</code> to try the CLI from source.</p>
+              <figure class="term" data-copy data-label="check commands">
+                <figcaption><span>Terminal</span></figcaption>
+                <div class="lines">
+                  <code class="c">npm ci</code>
+                  <code class="c">npm run lint</code>
+                  <code class="c">npm run typecheck</code>
+                  <code class="c">npm test</code>
+                  <code class="c">npm run build</code>
+                </div>
+              </figure>
+            </li>
+            <li>
+              <h3>Commit and push</h3>
+              <figure class="term" data-copy data-label="commit commands">
+                <figcaption><span>Terminal</span></figcaption>
+                <div class="lines">
+                  <code class="c">git commit -am "fix: describe the change"</code>
+                  <code class="c">git push -u origin fix/describe-the-change</code>
+                </div>
+              </figure>
+            </li>
+            <li>
+              <h3>Open the pull request and watch CI</h3>
+              <figure class="term" data-copy data-label="pull request commands">
+                <figcaption><span>Terminal</span></figcaption>
+                <div class="lines">
+                  <code class="c">gh pr create --fill</code>
+                  <code class="c">gh pr checks --watch</code>
+                </div>
+              </figure>
+              <p>CI runs on every pull request to main. It installs with <code>npm ci</code>, then runs lint, typecheck, tests, and build. See <a href="https://cli.github.com/manual/gh_pr_create">gh pr create</a> and <a href="https://cli.github.com/manual/gh_pr_checks">gh pr checks</a>.</p>
+            </li>
+          </ol>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <div>
+        <h2>Imperial Commander</h2>
+        <p>Local-first task orchestration for software projects, released under the MIT license.</p>
+      </div>
+      <nav aria-label="Project links">
+        <h2>Project</h2>
+        <ul>
+          <li><a href="https://github.com/mrlfarano/ImperialCommander">Source on GitHub</a></li>
+          <li><a href="https://www.npmjs.com/package/imperial-commander">npm package</a></li>
+          <li><a href="https://github.com/mrlfarano/ImperialCommander/blob/main/CHANGELOG.md">Changelog</a></li>
+          <li><a href="https://github.com/mrlfarano/ImperialCommander/issues">Issues</a></li>
+        </ul>
+      </nav>
+      <div>
+        <h2>Plan your own project</h2>
+        <p>Start with an idea or an existing spec. The <a href="https://github.com/mrlfarano/ImperialCommander#quick-start">project guide</a> walks through drafting a spec, checking its readiness, and breaking it into tasks.</p>
+      </div>
+    </div>
+  </footer>
+
+  <p id="copy-status" class="sr-status" role="status" aria-live="polite"></p>
+  <script src="assets/site.js" defer></script>
+</body>
+</html>

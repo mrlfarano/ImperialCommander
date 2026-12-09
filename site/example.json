@@ -1,0 +1,99 @@
+{
+  "master": {
+    "tasks": [
+      {
+        "id": 1,
+        "title": "Freeze release scope",
+        "description": "Agree what ships in 0.3.0 and defer the rest.",
+        "details": "Close the milestone to new issues. Move anything unfinished to the next milestone.",
+        "testStrategy": "Milestone shows zero open items marked release-blocking.",
+        "status": "done",
+        "priority": "high",
+        "dependencies": [],
+        "subtasks": []
+      },
+      {
+        "id": 2,
+        "title": "Fix failing CI on main",
+        "description": "Get the lint, typecheck and test jobs green again.",
+        "details": "Reproduce the failure locally with npm ci and npm test, then fix the root cause.",
+        "testStrategy": "The latest run on main passes all jobs.",
+        "status": "done",
+        "priority": "high",
+        "dependencies": [],
+        "subtasks": []
+      },
+      {
+        "id": 3,
+        "title": "Write the changelog",
+        "description": "Summarize merged pull requests under a new version heading.",
+        "details": "List user-visible changes first. Link each entry to its pull request.",
+        "testStrategy": "A reviewer can understand the release from CHANGELOG.md alone.",
+        "status": "pending",
+        "priority": "high",
+        "dependencies": [1],
+        "subtasks": []
+      },
+      {
+        "id": 4,
+        "title": "Update docs for new flags",
+        "description": "Document every flag added since 0.2.0.",
+        "details": "Check each command's --help output against the README.",
+        "testStrategy": "README examples run as written.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [1],
+        "subtasks": []
+      },
+      {
+        "id": 5,
+        "title": "Cut the release candidate",
+        "description": "Build and tag 0.3.0-rc.1 from a green main.",
+        "details": "Bump the version, run the full build, and tag the commit.",
+        "testStrategy": "The tag points at a commit with a passing CI run.",
+        "status": "pending",
+        "priority": "high",
+        "dependencies": [2, 3],
+        "subtasks": []
+      },
+      {
+        "id": 6,
+        "title": "Smoke-test the candidate",
+        "description": "Install the candidate in a clean folder and run the quickstart.",
+        "details": "Use a fresh directory and a fresh npm cache.",
+        "testStrategy": "The quickstart completes with no errors.",
+        "status": "pending",
+        "priority": "high",
+        "dependencies": [5],
+        "subtasks": []
+      },
+      {
+        "id": 7,
+        "title": "Publish to npm",
+        "description": "Publish 0.3.0 and confirm the registry serves it.",
+        "details": "Publish with provenance, then run npm view for the new version.",
+        "testStrategy": "npm view shows 0.3.0 as the latest tag.",
+        "status": "pending",
+        "priority": "high",
+        "dependencies": [6],
+        "subtasks": []
+      },
+      {
+        "id": 8,
+        "title": "Announce the release",
+        "description": "Post release notes where users will see them.",
+        "details": "Create the GitHub release from the changelog entry.",
+        "testStrategy": "The release page links to the changelog.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [7],
+        "subtasks": []
+      }
+    ],
+    "metadata": {
+      "created": "2026-06-01T09:00:00.000Z",
+      "updated": "2026-06-01T09:00:00.000Z",
+      "description": "Release 0.3.0 workstream"
+    }
+  }
+}

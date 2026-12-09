@@ -4,6 +4,8 @@
 
 [![CI](https://github.com/mrlfarano/ImperialCommander/actions/workflows/ci.yml/badge.svg)](https://github.com/mrlfarano/ImperialCommander/actions/workflows/ci.yml)
 
+**Site:** [mrlfarano.github.io/ImperialCommander](https://mrlfarano.github.io/ImperialCommander/) has a key-free quickstart, a worked release example, and help and contribution routes.
+
 Imperial Commander is an AI-assisted task orchestration system for software projects. It helps you draft PRDs, check whether a spec is ready, parse it into implementation tasks, manage dependencies and status, and expose the same workflow through both a CLI and an MCP-compatible server.
 
 It is designed around a local-first workflow: task data lives in readable JSON, commands are scriptable, and agent integrations call the same core logic as the CLI.
