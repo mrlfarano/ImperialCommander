@@ -31,6 +31,16 @@ interface StoredIssue {
   deleted: boolean;
 }
 
+interface FakeProject {
+  owner: string;
+  number: number;
+  ownerType: "organization" | "user";
+  field: string;
+  options: Array<{ id: string; name: string }>;
+  /** By issue id. */
+  items: Map<number, { id: string; optionId?: string; updated: number }>;
+}
+
 interface FakeEvent {
   event: string;
   actor: string;
@@ -69,6 +79,7 @@ export class FakeGitHub {
   private createsLeft = Number.POSITIVE_INFINITY;
   private limitRetryAfter = 3600;
   private searchLag = false;
+  private project?: FakeProject;
 
   constructor(options: FakeGitHubOptions = {}) {
     this.repo = options.repo ?? "acme/app";
@@ -77,6 +88,52 @@ export class FakeGitHub {
   }
 
   // ── test controls ──────────────────────────────────────────────────────────
+
+  /** A Projects v2 board with one single-select field. */
+  addProject(input: {
+    owner: string;
+    number: number;
+    ownerType?: "organization" | "user";
+    field?: string;
+    options?: string[];
+  }): void {
+    this.project = {
+      owner: input.owner,
+      number: input.number,
+      ownerType: input.ownerType ?? "organization",
+      field: input.field ?? "Status",
+      options: (input.options ?? ["Todo", "In Progress", "Done"]).map((name, i) => ({
+        id: `opt-${i}`,
+        name,
+      })),
+      items: new Map(),
+    };
+  }
+
+  /** The option an issue has on the project, if it is on it. */
+  projectOption(number: number): string | undefined {
+    const item = this.project?.items.get(this.must(number).id);
+    return this.project?.options.find((o) => o.id === item?.optionId)?.name;
+  }
+
+  onProject(number: number): boolean {
+    return this.project?.items.has(this.must(number).id) ?? false;
+  }
+
+  /** A person moves the issue's card. Only the item's time moves, not the issue's. */
+  moveCard(number: number, option: string): void {
+    const project = this.project as FakeProject;
+    const issue = this.must(number);
+    const optionId = project.options.find((o) => o.name === option)?.id;
+    const item = project.items.get(issue.id) ?? {
+      id: `item-${issue.id}`,
+      optionId: undefined,
+      updated: 0,
+    };
+    item.optionId = optionId;
+    item.updated = this.tick();
+    project.items.set(issue.id, item);
+  }
 
   addMilestone(title: string, state = "open"): number {
     const number = this.milestones.length + 1;
@@ -183,6 +240,7 @@ export class FakeGitHub {
     const path = url.pathname;
     const query = url.searchParams;
     if (path === "/user") return json(200, { login: BOT, id: 1 });
+    if (path === "/graphql" && method === "POST") return this.graphql(body);
     if (path === "/search/issues") return this.search(query);
 
     const repoMatch = /^\/repos\/([^/]+\/[^/]+)(\/.*)?$/.exec(path);
@@ -356,6 +414,103 @@ export class FakeGitHub {
     return json(200, { total_count: items.length, items: items.map((i) => this.toJson(i)) });
   }
 
+  private graphql(body: Body): Response {
+    const query: string = body.query ?? "";
+    const vars = body.variables ?? {};
+    const project = this.project;
+    const name = /(?:query|mutation)\s+(\w+)/.exec(query)?.[1];
+    const projectId = project ? `PVT_${project.number}` : "";
+    switch (name) {
+      case "ProjectByOrg":
+      case "ProjectByUser": {
+        const type = name === "ProjectByOrg" ? "organization" : "user";
+        const found = project && project.owner === vars.owner && project.number === vars.number;
+        if (found && project.ownerType === type) {
+          return json(200, { data: { owner: { projectV2: { id: projectId } } } });
+        }
+        return json(200, {
+          data: { owner: null },
+          errors: [
+            {
+              type: "NOT_FOUND",
+              message: `Could not resolve to a ${type} with the login of '${vars.owner}'.`,
+            },
+          ],
+        });
+      }
+      case "ProjectFields":
+        return json(200, {
+          data: {
+            node: {
+              fields: {
+                nodes: [
+                  { id: "F_title", name: "Title" },
+                  { id: "F_status", name: project?.field, options: project?.options },
+                ],
+              },
+            },
+          },
+        });
+      case "ProjectItems": {
+        const all = [...(project?.items.entries() ?? [])];
+        const start = Number(vars.after ?? 0);
+        const slice = all.slice(start, start + this.pageSize);
+        const end = start + slice.length;
+        return json(200, {
+          data: {
+            node: {
+              items: {
+                pageInfo: { hasNextPage: end < all.length, endCursor: String(end) },
+                nodes: slice.map(([issueId, item]) => {
+                  const issue = this.byId(issueId) as StoredIssue;
+                  const option = project?.options.find((o) => o.id === item.optionId);
+                  return {
+                    id: item.id,
+                    updatedAt: iso(item.updated),
+                    content: {
+                      id: `I_${issue.id}`,
+                      number: issue.number,
+                      repository: { nameWithOwner: this.repo },
+                    },
+                    fieldValueByName: option ? { name: option.name } : null,
+                  };
+                }),
+              },
+            },
+          },
+        });
+      }
+      case "AddProjectItem": {
+        const issue = this.byId(Number(String(vars.content).replace("I_", ""))) as StoredIssue;
+        const items = (project as FakeProject).items;
+        const item = items.get(issue.id) ?? {
+          id: `item-${issue.id}`,
+          optionId: undefined,
+          updated: this.tick(),
+        };
+        items.set(issue.id, item);
+        return json(200, { data: { addProjectV2ItemById: { item: { id: item.id } } } });
+      }
+      case "SetProjectStatus": {
+        const entry = [...(project as FakeProject).items.values()].find((i) => i.id === vars.item);
+        if (!entry || vars.field !== "F_status") {
+          return json(200, { errors: [{ type: "NOT_FOUND", message: "item or field not found" }] });
+        }
+        entry.optionId = vars.option;
+        entry.updated = this.tick();
+        return json(200, {
+          data: {
+            updateProjectV2ItemFieldValue: {
+              projectV2Item: { id: entry.id, updatedAt: iso(entry.updated) },
+            },
+          },
+        });
+      }
+      default:
+        return json(200, { errors: [{ message: `FakeGitHub has no GraphQL operation ${name}` }] });
+    }
+  }
+
   private apply(issue: StoredIssue, patch: Body, actor: string): void {
     if (patch.title !== undefined && patch.title !== issue.title) {
       issue.title = patch.title;
@@ -408,6 +563,7 @@ export class FakeGitHub {
     const milestone = this.milestones.find((m) => m.number === issue.milestone);
     return {
       id: issue.id,
+      node_id: `I_${issue.id}`,
       number: issue.number,
       title: issue.title,
       body: issue.body,

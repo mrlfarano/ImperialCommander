@@ -26,6 +26,8 @@ export interface GitHubRequestOptions {
   body?: unknown;
   /** Sent as If-None-Match; a 304 comes back as `notModified`. */
   etag?: string;
+  /** Rate-limit as a write. Default: any method but GET. */
+  write?: boolean;
 }
 
 export interface GitHubResponse<T> {
@@ -107,6 +109,33 @@ export class GitHubClient {
     return (await this.request<T>("DELETE", path)).data;
   }
 
+  /**
+   * A GraphQL call (Projects v2 has no REST API). Queries count as reads and mutations as
+   * writes for rate limiting. GraphQL errors throw GitHubApiError with the server's messages.
+   */
+  async graphql<T>(query: string, variables: Record<string, unknown> = {}): Promise<T> {
+    const mutation = /^\s*mutation\b/.test(query);
+    const response = await this.request<{
+      data?: T;
+      errors?: Array<{ message?: string; type?: string }>;
+    }>("POST", this.graphqlUrl(), { body: { query, variables }, write: mutation });
+    const errors = response.data?.errors ?? [];
+    if (errors.length > 0) {
+      const message = errors.map((e) => e.message).join("; ");
+      if (errors.some((e) => e.type === "RATE_LIMITED")) throw new RateLimitError("GitHub", 60_000);
+      const status = errors.some((e) => e.type === "NOT_FOUND") ? 404 : 422;
+      throw new GitHubApiError(status, "POST", "/graphql", message);
+    }
+    return response.data?.data as T;
+  }
+
+  /** api.github.com/graphql, or https://HOST/api/graphql on Enterprise Server. */
+  private graphqlUrl(): string {
+    return /\/api\/v3$/.test(this.apiUrl)
+      ? this.apiUrl.replace(/\/api\/v3$/, "/api/graphql")
+      : `${this.apiUrl}/graphql`;
+  }
+
   /** `pathOrUrl` may be an absolute URL, as Link headers give. */
   async request<T>(
     method: Method,
@@ -115,7 +144,7 @@ export class GitHubClient {
   ): Promise<GitHubResponse<T>> {
     const url = this.url(pathOrUrl, options.query);
     const path = url.startsWith(this.apiUrl) ? url.slice(this.apiUrl.length) : url;
-    const write = method !== "GET";
+    const write = options.write ?? method !== "GET";
     const headers: Record<string, string> = {
       Accept: "application/vnd.github+json",
       Authorization: `Bearer ${this.token}`,
