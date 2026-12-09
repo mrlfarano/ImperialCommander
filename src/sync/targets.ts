@@ -129,6 +129,12 @@ export function selectorForTag(target: TrackerTarget, tag: string): TagSelector 
   return undefined;
 }
 
+/** The tags a target syncs, among those that exist: every tag with "*", else the mapped ones. */
+export function tagsForTarget(target: TrackerTarget, existingTags: readonly string[]): string[] {
+  if (target.tags[ANY_TAG]) return [...existingTags];
+  return existingTags.filter((tag) => target.tags[tag] !== undefined);
+}
+
 /** Tracker-safe label for a tag: Jira labels cannot contain spaces. */
 export function tagLabel(tag: string): string {
   const slug = tag

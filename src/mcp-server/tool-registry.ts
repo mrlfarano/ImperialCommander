@@ -50,6 +50,12 @@ import {
   setStatusCommand,
   showTaskCommand,
 } from "../commands/tasks.js";
+import {
+  syncLinkCommand,
+  syncResolveCommand,
+  syncStatusCommand,
+  syncUnlinkCommand,
+} from "../commands/tracker-sync.js";
 import { tuiCommand } from "../commands/tui.js";
 import { undoCommand } from "../commands/undo.js";
 import { updateCommand, updateSubtaskCommand, updateTaskCommand } from "../commands/update.js";
@@ -494,6 +500,51 @@ export const toolRegistry: Record<string, AgentToolDefinition> = {
       worktree: optionalString(args.worktree),
       t3Provider: optionalString(args.t3Provider),
       t3Model: optionalString(args.t3Model),
+      target: optionalString(args.target),
+      allTags: booleanArg(args.allTags),
+      direction: optionalString(args.direction) as never,
+    }),
+  ),
+  "sync-status": tool("sync-status", false, async (args) =>
+    syncStatusCommand({
+      file: optionalString(args.file),
+      tag: optionalString(args.tag),
+      target: optionalString(args.target),
+      projectRoot: optionalString(args.projectRoot),
+      json: booleanArg(args.json),
+    }),
+  ),
+  "sync-resolve": tool("sync-resolve", true, async (args) =>
+    syncResolveCommand(requiredString(args.id ?? args.taskId, "id"), {
+      file: optionalString(args.file),
+      tag: optionalString(args.tag),
+      target: requiredString(args.target, "target"),
+      take: requiredString(args.take, "take") as "local" | "remote",
+      field: optionalString(args.field),
+      projectRoot: optionalString(args.projectRoot),
+    }),
+  ),
+  "sync-link": tool("sync-link", true, async (args) =>
+    syncLinkCommand(
+      requiredString(args.id ?? args.taskId, "id"),
+      requiredString(args.externalId, "externalId"),
+      {
+        file: optionalString(args.file),
+        tag: optionalString(args.tag),
+        target: requiredString(args.target, "target"),
+        key: optionalString(args.key),
+        url: optionalString(args.url),
+        prefer: optionalString(args.prefer) as "local" | "remote" | undefined,
+        projectRoot: optionalString(args.projectRoot),
+      },
+    ),
+  ),
+  "sync-unlink": tool("sync-unlink", true, async (args) =>
+    syncUnlinkCommand(requiredString(args.id ?? args.taskId, "id"), {
+      file: optionalString(args.file),
+      tag: optionalString(args.tag),
+      target: requiredString(args.target, "target"),
+      projectRoot: optionalString(args.projectRoot),
     }),
   ),
   notifications: tool("notifications", true, async (args) =>

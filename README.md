@@ -177,6 +177,26 @@ impcom sync --provider t3-code --project-root "$PWD" --worktree main --write
 
 Sync is one-way: Imperial Commander stays the source of truth and does not poll T3 for status.
 
+## Two-way tracker sync (in progress)
+
+Tracker targets live under `integrations.trackers` in `.imperial-commander/config.json`. Each target names a provider (`jira`, `github`, `linear`, `gitlab`), maps ImpCom tags to a part of the tracker (a label, epic, project and so on), and gives env var *names* for credentials. Values never go in the config. Each provider gets its own adapter, so a target whose adapter has not landed yet reports that clearly. Design: `docs/research/2026-12-09-bidirectional-tracker-sync.md`.
+
+```bash
+impcom --tag auth-v2 sync --target jira-main            # show the plan, change nothing
+impcom --tag auth-v2 sync --target jira-main --write    # apply it
+impcom sync --target jira-main --all-tags --write       # every tag the target maps
+impcom sync --target jira-main --direction push --write # push only (also: pull, both)
+
+impcom sync-status                                       # targets, links, conflicts, missing env
+impcom --tag auth-v2 sync-resolve 12 --target jira-main --field title --take remote
+impcom --tag auth-v2 sync-link 12 10042 --target jira-main --key ICM-7   # adopt an existing issue
+impcom --tag auth-v2 sync-unlink 12 --target jira-main   # stop syncing; neither side changes
+```
+
+- `sync-link` lets the issue's values win on the first sync by default; pass `--prefer local` to push the task's values instead.
+- `sync-resolve --take local` keeps ImpCom's value, and the next sync pushes it. `--take remote` writes the tracker's value to the task right away.
+- The same commands are MCP tools: `sync` (with `target`, `allTags`, `direction`), `sync-status`, `sync-resolve`, `sync-link` and `sync-unlink`.
+
 ## Task analysis (priority + complexity)
 
 - Manual entry with `add-task --no-ai` uses your priority (medium by default) and leaves complexity unset.

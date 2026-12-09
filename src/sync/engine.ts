@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Task, TaskPriority } from "../schemas/index.js";
 import type { TaskRepository } from "../storage/repository.js";
-import { hashFields } from "./fields.js";
+import { hashFields, taskToCanonical } from "./fields.js";
 import { getSyncId } from "./identity.js";
 import { DEFAULT_FIELD_OWNERS, type FieldOwner, mergeFields } from "./merge.js";
 import { type Binding, type SyncState, cursorKey, setCursor, upsertBinding } from "./state.js";
@@ -175,17 +175,7 @@ class EngineRun {
   }
 
   private localFields(task: Task): CanonicalFields {
-    return {
-      title: task.title,
-      description: task.description,
-      status: task.status,
-      priority: task.priority,
-      // Native subtasks/parents are a later task (tracker-sync 18). Top-level tasks have none.
-      parent: undefined,
-      blockedBy: task.dependencies
-        .map((dependency) => this.syncIdByTaskId.get(String(dependency)))
-        .filter((id): id is string => id !== undefined),
-    };
+    return taskToCanonical(task, this.syncIdByTaskId);
   }
 
   private remoteFields(issue: RemoteIssue, fallback: CanonicalFields): CanonicalFields {
