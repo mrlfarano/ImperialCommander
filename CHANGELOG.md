@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added T3 Code integration via `impcom sync --provider t3-code`, which launches one T3 Code thread per ready task through the `t3` CLI. It is dry-run by default, never launches a task twice, and is also available through the MCP `sync` tool. Documented registering `impcom-mcp` in T3 Code.
+
 ## 0.2.2 - 2026-06-26
 
 - Added first-class Hermes Kanban sync via `impcom sync --provider hermes-kanban`, including board creation, idempotent card creation, dependency linking, and sync mappings.

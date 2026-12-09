@@ -41,10 +41,15 @@ export async function runExternalSync(
   repository: TaskRepository,
   options: SyncOptions,
 ): Promise<SyncResult> {
-  const adapter = createSyncAdapter(options.provider, options);
-  const scope = options.scope ?? (options.provider === "hermes-kanban" ? "open" : "all");
-  const tasks = filterTasksForSync(await repository.findAll({ tag: options.tag }), scope);
   const existing = await readMappings(options);
+  const knownMappings = new Map(
+    existing
+      .filter((mapping) => mapping.provider === options.provider)
+      .map((mapping) => [mapping.taskId, mapping.externalId] as const),
+  );
+  const adapter = createSyncAdapter(options.provider, { ...options, knownMappings });
+  const scope = options.scope ?? defaultScopeFor(options.provider);
+  const tasks = filterTasksForSync(await repository.findAll({ tag: options.tag }), scope);
   const mappings = [...existing];
   const now = new Date().toISOString();
   const taskIdToExternalId = new Map<string, string>();
@@ -86,6 +91,12 @@ export async function runExternalSync(
     linked,
     mappings,
   };
+}
+
+function defaultScopeFor(provider: SyncProviderName): SyncScope {
+  // t3-code launches a live agent per task, so only unblocked work is sent by default.
+  if (provider === "t3-code") return "ready";
+  return provider === "hermes-kanban" ? "open" : "all";
 }
 
 export function resolveSyncMappingPath(options: SyncOptions): string {

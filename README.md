@@ -151,6 +151,32 @@ Scopes:
 - `--scope ready`: open tasks whose dependencies are complete.
 - `--scope all`: every task in the tag.
 
+## T3 Code integration
+
+[T3 Code](https://github.com/pingdotgg/t3code) can run Imperial Commander tasks as agent threads. There are two ways to connect them, and neither needs an API key.
+
+**1. Let T3 agents use the plan (MCP).** Register `impcom-mcp` as a stdio MCP server in T3 Code (for example command `npx`, args `--package=imperial-commander impcom-mcp`). Agents in any thread can then call `next`, `show` and `set-status`. Tell them in your `AGENTS.md`: "call `next`, set it `in-progress`, do the work, set it `done`."
+
+**2. Dispatch tasks to T3 threads.** This uses the documented `t3` CLI (`t3 thread start`), so run it on the machine that hosts T3 Code:
+
+```bash
+# Preview (default): shows what would launch, starts nothing
+impcom sync --provider t3-code --project-root "$PWD"
+
+# Launch one thread per ready task, each in its own worktree off main
+impcom sync --provider t3-code --project-root "$PWD" --worktree main --write
+```
+
+`t3 thread start` launches a live agent, so the provider is deliberately conservative:
+
+- It is a dry run unless you pass `--write`.
+- The default scope is `ready` (open tasks whose dependencies are done). Pass `--scope open` or `--scope all` to widen it.
+- Each task gets one thread. The thread id is stored in `.imperial-commander/sync-mappings.json`, and re-running never launches a second agent for the same task.
+- The thread prompt carries the task description, details, test strategy and a `set-status` instruction, so the agent reports completion back through the CLI or MCP.
+- Optional: `--t3-provider <id>` and `--t3-model <slug>` choose the agent, and `--t3-command <path>` (or `IMPCOM_T3_COMMAND`) points at the `t3` executable.
+
+Sync is one-way: Imperial Commander stays the source of truth and does not poll T3 for status.
+
 ## Task analysis (priority + complexity)
 
 - Manual entry with `add-task --no-ai` uses your priority (medium by default) and leaves complexity unset.

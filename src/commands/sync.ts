@@ -19,6 +19,10 @@ export interface SyncCommandOptions extends TaskCommandOptions {
   assignee?: string;
   goal?: boolean;
   hermesCommand?: string;
+  t3Command?: string;
+  worktree?: string;
+  t3Provider?: string;
+  t3Model?: string;
   commandRunner?: SyncCommandRunner;
 }
 
@@ -36,6 +40,10 @@ export async function syncCommand(options: SyncCommandOptions = {}): Promise<str
     assignee: options.assignee,
     goal: options.goal,
     hermesCommand: options.hermesCommand,
+    t3Command: options.t3Command,
+    worktreeBase: options.worktree,
+    t3Provider: options.t3Provider,
+    t3Model: options.t3Model,
     commandRunner: options.commandRunner,
   });
 
