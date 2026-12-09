@@ -138,6 +138,16 @@ Rules:
 - A remote issue that gains a tag's label or epic is imported into that tag. A remote issue that leaves every mapped scope is detached (tombstoned), not deleted.
 - `impcom tags` can show each tag's bound targets.
 
+*Implementation note (tracker-sync 18, part 1):* tag moves are handled in the engine, plus a new optional adapter hook `moveScope(ref, from, to)`.
+- **Where it happens.** The new tag's run, when it finds the task with no binding of its own but an active binding of the same target under another tag. It resolves the old tag's selector (new engine option `selectorForTag`, which `engineOptionsFor` fills from the target), calls `moveScope`, and moves the binding to the new tag. The base is kept, so edits keep merging. This happens before the marker lookup, so a tracker that lists the issue under both tags still ends up with one binding.
+- **Before that.** The old tag's run records `moved` and leaves the issue alone. If the target does not sync the new tag, the old tag's run detaches the binding (tombstone) and leaves the issue as it is.
+- **Adapters.**
+  - Jira: swap the label, set or clear `parent` (epic), swap the component.
+  - GitHub and GitLab: swap the label, set or clear the milestone.
+  - Linear: swap the label, set or clear the project.
+  - A move across Jira projects, GitHub repos, GitLab projects or Linear teams throws `UnsupportedOperationError`. The engine then moves only the binding and says the issue keeps its old scope.
+- **Not done.** A remote issue that a person moves out of every mapped scope (e.g. removes the label) is not detected: an incremental pull filtered by scope cannot see it leave. It stays bound, and edits to it are still pushed.
+
 ### 4.2 Stable identity
 
 - Add `metadata.syncId` (a UUID) to each task. It is created the first time the task is bound and survives renumbering and tag moves. Task ids are only unique within a tag.
@@ -313,6 +323,8 @@ This needs a per-task `updatedAt`. Add it as an optional field that the reposito
 - **Engine.** Adapters may report blockers as `blockedByExternalIds` (the tracker's own ids); the engine maps them to sync ids through its bindings. `setRelations` gets `isManaged`, so an adapter never deletes a link to an issue ImpCom does not sync, which a local task could not express.
 
 - **Background:** generalize `auto-sync.ts` from Hermes-only to "push on local change" for every target with `autoSync: true`. It already debounces per (project, tag). Add an optional `impcom sync --watch --interval 5m` for polling pulls.
+
+*Implementation note (tracker-sync 18, part 1):* `impcom sync --target X --watch [--interval 5m]` runs the target, waits, and repeats until Ctrl-C (`watchTargetSync` in `src/commands/tracker-sync.ts`). The interval is at least 30 s. A failed round is reported and the next one retries, so a rate-limit stop does not end the watch; the engine resumes where it stopped. The MCP `sync` tool does not take `watch`, because a tool call must return.
 - **Webhooks:** out of scope for a local CLI. Revisit only with a hosted relay.
 
 ### 4.8 Auth and secrets

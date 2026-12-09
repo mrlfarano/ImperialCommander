@@ -120,6 +120,78 @@ export async function targetSyncCommand(options: TargetSyncCommandOptions): Prom
   return formatRuns(options.target, dryRun, runs);
 }
 
+// ── sync --watch ─────────────────────────────────────────────────────────────
+
+/** Shortest polling interval: trackers rate-limit, and Linear asks clients not to poll hard. */
+export const MIN_WATCH_INTERVAL_MS = 30_000;
+export const DEFAULT_WATCH_INTERVAL_MS = 5 * 60_000;
+
+/** "90", "90s", "5m", "1h" or "500ms" → milliseconds. A bare number is seconds. */
+export function parseInterval(value: string | number | undefined): number {
+  if (value === undefined || value === "") return DEFAULT_WATCH_INTERVAL_MS;
+  const match = /^\s*(\d+(?:\.\d+)?)\s*(ms|s|m|h)?\s*$/i.exec(String(value));
+  if (!match) throw new Error(`--interval must look like 30s, 5m or 1h (got "${value}").`);
+  const unit = (match[2] ?? "s").toLowerCase();
+  const factor = unit === "ms" ? 1 : unit === "s" ? 1000 : unit === "m" ? 60_000 : 3_600_000;
+  const ms = Math.round(Number(match[1]) * factor);
+  if (ms < MIN_WATCH_INTERVAL_MS) {
+    throw new Error(`--interval must be at least ${MIN_WATCH_INTERVAL_MS / 1000}s.`);
+  }
+  return ms;
+}
+
+export interface WatchTargetSyncOptions extends TargetSyncCommandOptions {
+  interval?: string | number;
+  /** Receives each round's report. */
+  onRound: (report: string) => void;
+  /** Stops the loop (Ctrl-C in the CLI). */
+  signal?: AbortSignal;
+  /** Stop after this many rounds (tests). */
+  maxRounds?: number;
+  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+  now?: () => Date;
+  /** One round. Default targetSyncCommand. */
+  run?: (options: TargetSyncCommandOptions) => Promise<string>;
+}
+
+/**
+ * `impcom sync --target X --watch`: sync, wait, repeat (design 4.7). A failed round is reported
+ * and the next one tries again, so a rate limit or a network blip does not end the watch; the
+ * engine resumes where the failed round stopped.
+ */
+export async function watchTargetSync(options: WatchTargetSyncOptions): Promise<number> {
+  const interval = parseInterval(options.interval);
+  const sleep = options.sleep ?? abortableSleep;
+  const now = options.now ?? (() => new Date());
+  let rounds = 0;
+  while (!options.signal?.aborted) {
+    let report: string;
+    try {
+      report = await (options.run ?? targetSyncCommand)(options);
+    } catch (error) {
+      report = `Sync failed: ${error instanceof Error ? error.message : String(error)}`;
+    }
+    rounds += 1;
+    options.onRound(`[${now().toISOString()}] ${report}`);
+    if (options.maxRounds !== undefined && rounds >= options.maxRounds) break;
+    await sleep(interval, options.signal);
+  }
+  return rounds;
+}
+
+function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal?.aborted) return resolve();
+    const timer = setTimeout(done, ms);
+    function done() {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", done);
+      resolve();
+    }
+    signal?.addEventListener("abort", done, { once: true });
+  });
+}
+
 function formatRuns(target: string, dryRun: boolean, runs: TagRun[]): string {
   if (runs.length === 0) return `No tags to sync with ${target}.`;
   const lines: string[] = [];

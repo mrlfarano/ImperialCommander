@@ -163,6 +163,7 @@ export function engineOptionsFor(
   | "onRemoteDelete"
   | "closeOnLocalDelete"
   | "direction"
+  | "selectorForTag"
 > & { selector: TagSelector | undefined } {
   return {
     target: target.name,
@@ -173,6 +174,7 @@ export function engineOptionsFor(
     onRemoteDelete: target.onRemoteDelete,
     closeOnLocalDelete: target.closeOnLocalDelete,
     direction: target.direction,
+    selectorForTag: (other) => selectorForTag(target, other),
   };
 }
 

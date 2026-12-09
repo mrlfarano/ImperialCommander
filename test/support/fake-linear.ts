@@ -448,6 +448,13 @@ export class FakeLinear {
       issue.priority = patch.priority;
       changed = true;
     }
+    for (const id of patch.removedLabelIds ?? []) {
+      issue.labelIds = issue.labelIds.filter((label) => label !== id);
+    }
+    for (const id of patch.addedLabelIds ?? []) {
+      if (!issue.labelIds.includes(id)) issue.labelIds.push(id);
+    }
+    if (patch.projectId !== undefined) issue.projectId = patch.projectId ?? undefined;
     issue.updated = this.tick();
     if (changed) {
       entry.createdAt = this.clock;

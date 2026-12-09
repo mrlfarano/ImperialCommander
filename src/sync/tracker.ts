@@ -195,6 +195,13 @@ export interface TrackerAdapter {
     },
   ): Promise<void>;
 
+  /**
+   * Move an issue from one tag's scope to another's (design 4.1: relabel, change epic, milestone
+   * or project) when its task moves between tags. Throw UnsupportedOperationError for a move the
+   * tracker cannot make (e.g. to another project); the engine then keeps the issue where it is.
+   */
+  moveScope?(ref: RemoteRef, from: ResolvedScope, to: ResolvedScope): Promise<RemoteIssue>;
+
   /** Close without deleting. Used when the local task is removed. */
   close(ref: RemoteRef, reason: "done" | "cancelled"): Promise<RemoteIssue>;
 

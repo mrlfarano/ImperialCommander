@@ -467,6 +467,15 @@ export class FakeJira {
     if ("summary" in fields) issue.summary = fields.summary;
     if ("description" in fields) issue.description = fields.description;
     if (fields.priority) issue.priority = fields.priority.name;
+    if ("parent" in fields) issue.parent = fields.parent?.key;
+    for (const op of body?.update?.labels ?? []) {
+      if (op.remove) issue.labels = issue.labels.filter((label) => label !== op.remove);
+      if (op.add && !issue.labels.includes(op.add)) issue.labels.push(op.add);
+    }
+    for (const op of body?.update?.components ?? []) {
+      if (op.remove && issue.component === op.remove.name) issue.component = undefined;
+      if (op.add) issue.component = op.add.name;
+    }
     issue.updated = this.tick();
     this.record(
       issue,

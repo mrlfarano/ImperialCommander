@@ -454,16 +454,26 @@ export function createProgram(): Command {
     .option("--target <name>", "Two-way sync with a tracker target from integrations.trackers")
     .option("--all-tags", "With --target: sync every tag the target maps")
     .option("--direction <direction>", "With --target: both, push, or pull")
+    .option("--watch", "With --target: keep syncing every --interval until Ctrl-C")
+    .option("--interval <duration>", "Polling interval for --watch, e.g. 30s, 5m, 1h (default 5m)")
     .option("--json", "Print JSON")
     .action(async (options: Parameters<typeof syncCommand>[0]) => {
       const globalOptions = collectGlobalOptions(program);
-      console.log(
-        await syncCommand({
-          ...options,
-          file: globalOptions.file,
-          tag: globalOptions.tag,
-        }),
-      );
+      const controller = new AbortController();
+      const stop = () => controller.abort();
+      if (options?.watch) process.once("SIGINT", stop);
+      try {
+        console.log(
+          await syncCommand({
+            ...options,
+            file: globalOptions.file,
+            tag: globalOptions.tag,
+            signal: controller.signal,
+          }),
+        );
+      } finally {
+        process.off("SIGINT", stop);
+      }
     });
 
   program

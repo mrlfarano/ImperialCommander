@@ -190,6 +190,7 @@ impcom --tag auth-v2 sync --target jira-main            # show the plan, change 
 impcom --tag auth-v2 sync --target jira-main --write    # apply it
 impcom sync --target jira-main --all-tags --write       # every tag the target maps
 impcom sync --target jira-main --direction push --write # push only (also: pull, both)
+impcom sync --target jira-main --all-tags --write --watch --interval 5m   # keep syncing until Ctrl-C
 
 impcom sync-status                                       # targets, links, conflicts, missing env
 impcom --tag auth-v2 sync-resolve 12 --target jira-main --field title --take remote
@@ -198,6 +199,8 @@ impcom --tag auth-v2 sync-unlink 12 --target jira-main   # stop syncing; neither
 ```
 
 - `sync-setup` reads the tracker (projects, workflow statuses, priorities, link types, open epics, labels, and 30 days of edit history) and proposes the `integrations.trackers.<name>` block. It binds each tag to an epic or project whose name matches it, or else to a label; maps custom statuses such as "Ready for QA" → `review` with a confidence score; maps a non-standard priority scheme by rank; and makes `description` ImpCom-owned when nobody edits descriptions in the tracker. It prints the reason for each choice (⚠ marks the ones worth a look), a config diff and the first sync's dry-run plan. Nothing is saved without `--write`, and selectors you already set are never changed.
+- `--watch` repeats the sync every `--interval` (default 5m, at least 30s) until Ctrl-C. A round that fails, for example on a rate limit, is reported, and the next round picks up where it stopped.
+- Moving a task to another tag (`impcom move --to-tag`) takes its issue along on the next sync. ImpCom swaps the tag's label, and the epic, milestone, component or Linear project, to match the new tag's mapping, so no second issue is created. Moves the tracker cannot make, such as to another Jira project, GitHub repo, GitLab project or Linear team, leave the issue where it is, still linked to the task. A move to a tag the target does not sync detaches the issue and leaves it unchanged.
 - `sync-link` lets the issue's values win on the first sync by default; pass `--prefer local` to push the task's values instead.
 - `sync-resolve --take local` keeps ImpCom's value, and the next sync pushes it. `--take remote` writes the tracker's value to the task right away.
 - Jira specifics: set `site`, `project`, and `IMPCOM_JIRA_EMAIL` / `IMPCOM_JIRA_TOKEN` (or `auth.emailEnv` / `auth.tokenEnv`). Scoped API tokens go through Atlassian's API gateway automatically; `options.gateway: "site"` forces the site URL. `defaults.issueType` picks the issue type for new issues (default `Task`). Status changes follow your workflow's transitions: a status of the exact name if one exists (`statusMap` overrides the names), otherwise the closest status of the same category. Dependencies use the "Blocks" link type (`options.blocksLinkType` names another). Links people add in Jira show up as suggestions, because ImpCom owns dependencies by default (`fieldOwner: { "blockedBy": "newest" }` pulls them instead), and sync never removes a link to an issue it does not manage.

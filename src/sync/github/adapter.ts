@@ -13,6 +13,7 @@ import {
   type TrackerAdapter,
   type TrackerCapabilities,
   type TrackerSnapshot,
+  UnsupportedOperationError,
 } from "../tracker.js";
 import { GitHubApiError, type GitHubClient } from "./client.js";
 import {
@@ -305,6 +306,46 @@ export class GitHubAdapter implements TrackerAdapter {
 
   close(ref: RemoteRef, reason: "done" | "cancelled"): Promise<RemoteIssue> {
     return this.update(ref, { status: reason });
+  }
+
+  /** A tag move: swap the tag label and the milestone. Moving between repos is not done here. */
+  async moveScope(ref: RemoteRef, from: ResolvedScope, to: ResolvedScope): Promise<RemoteIssue> {
+    const source = from.data as unknown as ScopeData;
+    const dest = to.data as unknown as ScopeData;
+    if (source.repo !== dest.repo) {
+      throw new UnsupportedOperationError(this.provider, "moving issues between repositories");
+    }
+    const { repo, number } = this.address(ref);
+    const current = await this.notFoundAsRemote(ref, () =>
+      this.client.get<GitHubIssue>(`/repos/${repo}/issues/${number}`),
+    );
+    const before = labelNames(current.labels);
+    const fromLabel = from.selector.label;
+    const toLabel = to.selector.label;
+    const labels = withLabel(
+      before,
+      fromLabel && fromLabel.toLowerCase() !== toLabel?.toLowerCase() ? [fromLabel] : [],
+      toLabel && !before.some((l) => l.toLowerCase() === toLabel.toLowerCase())
+        ? toLabel
+        : undefined,
+    );
+    const body: Record<string, unknown> = {};
+    if (!sameLabels(before, labels)) {
+      if (toLabel) await this.ensureLabels(repo, [toLabel]);
+      body.labels = labels;
+    }
+    if ((current.milestone?.number ?? undefined) !== dest.milestone) {
+      if (dest.milestone !== undefined || source.milestone !== undefined) {
+        body.milestone = dest.milestone ?? null;
+      }
+    }
+    const updated =
+      Object.keys(body).length > 0
+        ? await this.notFoundAsRemote(ref, () =>
+            this.client.patch<GitHubIssue>(`/repos/${repo}/issues/${number}`, body),
+          )
+        : current;
+    return this.toRemote(repo, updated);
   }
 
   async setRelations(

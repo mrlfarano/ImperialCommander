@@ -17,6 +17,7 @@ import {
   type TrackerAdapter,
   type TrackerCapabilities,
   type TrackerSnapshot,
+  UnsupportedOperationError,
 } from "../tracker.js";
 import { adfToMarkdown } from "./adf.js";
 import { JiraApiError, type JiraClient } from "./client.js";
@@ -371,6 +372,43 @@ export class JiraAdapter implements TrackerAdapter {
         );
       }
       if (patch.status) await this.moveTo(ref.externalId, ref.externalKey, patch.status);
+      return this.fetchIssue(ref.externalId);
+    });
+  }
+
+  /**
+   * A tag move: swap the tag label, epic and component. Moving between projects needs Jira's
+   * bulk move, which ImpCom does not do.
+   */
+  async moveScope(ref: RemoteRef, from: ResolvedScope, to: ResolvedScope): Promise<RemoteIssue> {
+    const fromProject = (from.data as ScopeData).project ?? projectFromKey(from.selector.epic);
+    const toProject = (to.data as ScopeData).project ?? projectFromKey(to.selector.epic);
+    if (fromProject && toProject && fromProject !== toProject) {
+      throw new UnsupportedOperationError(this.provider, "moving issues between Jira projects");
+    }
+    const fields: Record<string, unknown> = {};
+    const update: Record<string, unknown[]> = {};
+    const fromLabel = from.selector.label;
+    const toLabel = to.selector.label;
+    if (fromLabel !== toLabel) {
+      update.labels = [
+        ...(fromLabel ? [{ remove: fromLabel }] : []),
+        ...(toLabel ? [{ add: toLabel }] : []),
+      ];
+    }
+    if (from.selector.epic !== to.selector.epic) {
+      fields.parent = to.selector.epic ? { key: to.selector.epic } : null;
+    }
+    if (from.selector.component !== to.selector.component) {
+      update.components = [
+        ...(from.selector.component ? [{ remove: { name: from.selector.component } }] : []),
+        ...(to.selector.component ? [{ add: { name: to.selector.component } }] : []),
+      ];
+    }
+    return this.notFoundAsRemote(ref, async () => {
+      if (Object.keys(fields).length > 0 || Object.keys(update).length > 0) {
+        await this.client.put(`/rest/api/3/issue/${ref.externalId}`, { fields, update });
+      }
       return this.fetchIssue(ref.externalId);
     });
   }

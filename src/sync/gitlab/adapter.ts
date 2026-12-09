@@ -13,6 +13,7 @@ import {
   type TrackerAdapter,
   type TrackerCapabilities,
   type TrackerSnapshot,
+  UnsupportedOperationError,
 } from "../tracker.js";
 import { GitLabApiError, type GitLabClient } from "./client.js";
 import {
@@ -261,6 +262,40 @@ export class GitLabAdapter implements TrackerAdapter {
 
   close(ref: RemoteRef, reason: "done" | "cancelled"): Promise<RemoteIssue> {
     return this.update(ref, { status: reason });
+  }
+
+  /** A tag move: swap the tag label and the milestone. Moving between projects is not done here. */
+  async moveScope(ref: RemoteRef, from: ResolvedScope, to: ResolvedScope): Promise<RemoteIssue> {
+    const source = from.data as unknown as ScopeData;
+    const dest = to.data as unknown as ScopeData;
+    if (source.project !== dest.project) {
+      throw new UnsupportedOperationError(this.provider, "moving issues between projects");
+    }
+    const { project, iid } = this.address(ref);
+    const current = await this.notFoundAsRemote(ref, () =>
+      this.client.get<GitLabIssue>(issuePath(project, iid)),
+    );
+    const has = (label: string) =>
+      current.labels.some((l) => l.toLowerCase() === label.toLowerCase());
+    const fromLabel = from.selector.label;
+    const toLabel = to.selector.label;
+    const body: Record<string, unknown> = {};
+    if (fromLabel && fromLabel.toLowerCase() !== toLabel?.toLowerCase() && has(fromLabel)) {
+      body.remove_labels = fromLabel;
+    }
+    if (toLabel && !has(toLabel)) body.add_labels = toLabel;
+    if ((current.milestone?.id ?? undefined) !== dest.milestoneId) {
+      if (dest.milestoneId !== undefined || source.milestoneId !== undefined) {
+        body.milestone_id = dest.milestoneId ?? 0;
+      }
+    }
+    const updated =
+      Object.keys(body).length > 0
+        ? await this.notFoundAsRemote(ref, () =>
+            this.client.put<GitLabIssue>(issuePath(project, iid), body),
+          )
+        : current;
+    return this.toRemote(project, updated);
   }
 
   async setRelations(
