@@ -1,7 +1,9 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import type { Task } from "../schemas/index.js";
 import { FileTaskRepository } from "../storage/index.js";
-import { findNextTask, setTaskStatus } from "../tasks/lifecycle.js";
+import { selectNextTask } from "../tasks/lifecycle.js";
+import { PLAN_ONLY_NOTE } from "./autopilot.js";
 
 export interface LoopCommandOptions {
   file?: string;
@@ -21,32 +23,37 @@ const presetIterations: Record<string, number> = {
   aggressive: 3,
 };
 
+/**
+ * Plans which tasks a loop of this many iterations would take, in order, as if each one finished.
+ * It never changes the store: an earlier version marked each task done without doing any work.
+ */
 export async function loopCommand(options: LoopCommandOptions = {}): Promise<string> {
   if (options.sandbox && process.env.IMPERIAL_SANDBOX_AUTH !== "ok") {
     throw new Error("Sandbox auth is required. Set IMPERIAL_SANDBOX_AUTH=ok or omit --sandbox.");
   }
 
   const repository = new FileTaskRepository({ storePath: options.file, currentTag: options.tag });
-  const pending = (await repository.findAll({ tag: options.tag })).filter(
-    (task) => task.status === "pending",
-  );
+  const tasks = await repository.findAll({ tag: options.tag });
+  const pending = tasks.filter((task) => task.status === "pending");
   const prompt = await resolvePrompt(options.prompt);
   const iterations = deriveIterations(options.iterations, prompt.name, pending.length);
   const progressFile =
     options.progressFile ??
     join(options.project ?? process.cwd(), ".imperial", "loop-progress.log");
-  const completed: string[] = [];
+  // Simulated on a copy, so later picks see earlier ones as finished.
+  const simulated: Task[] = tasks.map((task) => ({ ...task }));
+  const planned: string[] = [];
 
   for (let index = 0; index < iterations; index += 1) {
-    const next = await findNextTask(repository, { tag: options.tag });
+    const next = selectNextTask(simulated);
     if (!next) {
       break;
     }
-    await setTaskStatus(repository, next.task.id, "done", { tag: options.tag });
-    completed.push(String(next.task.id));
+    next.task.status = "done";
+    planned.push(String(next.task.id));
     await appendProgress(
       progressFile,
-      `iteration=${index + 1} task=${String(next.task.id)} preset=${prompt.name}`,
+      `planned iteration=${index + 1} task=${String(next.task.id)} preset=${prompt.name}`,
     );
   }
 
@@ -56,11 +63,12 @@ export async function loopCommand(options: LoopCommandOptions = {}): Promise<str
       : "Next preview skipped.";
 
   return [
-    `Loop complete: ${completed.length}/${iterations} iterations finished.`,
+    `Loop plan: ${planned.length}/${iterations} iterations would take a task.`,
     `Prompt: ${prompt.name}`,
     preview,
-    `Tasks: ${completed.join(", ") || "none"}`,
+    `Tasks, in order: ${planned.join(", ") || "none"}`,
     `Progress: ${progressFile}`,
+    PLAN_ONLY_NOTE,
   ].join("\n");
 }
 

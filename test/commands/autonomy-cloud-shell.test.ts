@@ -43,23 +43,40 @@ describe("autonomy, cloud, and shell commands", () => {
     }
   });
 
-  it("plans autopilot state and marks a task done when not dry-run", async () => {
+  it("plans autopilot state without touching the task, dry run or not", async () => {
     const stateFile = join(root, "state.json");
-    await expect(autopilotCommand({ file: storePath, stateFile })).resolves.toContain(
-      "Autopilot passed",
-    );
+    for (const dryRun of [false, true]) {
+      const output = await autopilotCommand({ file: storePath, stateFile, dryRun });
+      expect(output).toContain("Autopilot plan for task 1");
+      expect(output).toContain("Plan only: nothing was run and no task status changed");
+    }
 
     const repository = new FileTaskRepository({ storePath });
-    await expect(repository.findById(1)).resolves.toMatchObject({ status: "done" });
-    await expect(readFile(stateFile, "utf8")).resolves.toContain("feat(tasks): task 1");
+    await expect(repository.findById(1)).resolves.toMatchObject({ status: "pending" });
+    const state = JSON.parse(await readFile(stateFile, "utf8"));
+    expect(state.runs.map((run: { status: string }) => run.status)).toEqual(["planned", "planned"]);
+    expect(state.runs[0].commitMessage).toContain("feat(tasks): task 1");
   });
 
-  it("derives loop iterations, writes progress, and enforces sandbox auth", async () => {
+  it("plans a loop in dependency order without touching any task", async () => {
     expect(deriveIterations(undefined, "aggressive", 2)).toBe(2);
-    await expect(
-      loopCommand({ file: storePath, progressFile: join(root, "progress.log") }),
-    ).resolves.toContain("Loop complete: 1/1");
-    await expect(readFile(join(root, "progress.log"), "utf8")).resolves.toContain("iteration=1");
+    const progressFile = join(root, "progress.log");
+
+    const output = await loopCommand({ file: storePath, progressFile, prompt: "aggressive" });
+
+    // Task 2 depends on 1: the plan takes it second, as if 1 had finished.
+    expect(output).toContain("Loop plan: 2/2 iterations would take a task.");
+    expect(output).toContain("Tasks, in order: 1, 2");
+    expect(output).toContain("Plan only");
+    const tasks = await new FileTaskRepository({ storePath }).findAll();
+    expect(tasks.map((t) => t.status)).toEqual(["pending", "pending"]);
+    const log = await readFile(progressFile, "utf8");
+    expect(log).toContain("planned iteration=1 task=1");
+    expect(log).toContain("planned iteration=2 task=2");
+
+    await expect(loopCommand({ file: storePath, iterations: 5, progressFile })).resolves.toContain(
+      "Loop plan: 2/5 iterations",
+    );
     await expect(loopCommand({ file: storePath, sandbox: true })).rejects.toThrow("Sandbox auth");
   });
 

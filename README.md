@@ -23,6 +23,8 @@ It is designed around a local-first workflow: task data lives in readable JSON, 
 | Automation | `autopilot`, `loop`, `watch`, `history`, `undo` |
 | Agent surface | `impcom-mcp` |
 
+`autopilot` and `loop` only plan for now. `autopilot` writes the TDD steps for the next task, and `loop` lists the tasks it would take, in dependency order. Neither runs work or changes a task's status. `impcom run` will replace them as the executor; see `docs/research/2026-12-09-autonomous-delivery.md`.
+
 ## Install
 
 ```bash
