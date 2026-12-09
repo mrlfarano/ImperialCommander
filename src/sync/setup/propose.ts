@@ -131,16 +131,18 @@ function inferSelector(
     };
   }
 
+  // Epics (Jira) and milestones (GitHub, GitLab) hold one deliverable each: bind to a match.
   const epics = rank(
     tag,
-    snapshot.containers.filter((c) => c.kind === "epic"),
+    snapshot.containers.filter((c) => c.kind === "epic" || c.kind === "milestone"),
   );
   const best = epics[0];
   if (best && best.score >= threshold) {
+    const kind = best.container.kind as "epic" | "milestone";
     return {
-      selector: { epic: best.container.key },
+      selector: { [kind]: best.container.key },
       note: {
-        reason: `matched epic ${best.container.key} "${best.container.name}" (score ${best.score.toFixed(2)})`,
+        reason: `matched ${kind} ${best.container.key} "${best.container.name}" (score ${best.score.toFixed(2)})`,
         confidence: best.score,
         review: best.score < 0.9,
       },
@@ -174,7 +176,7 @@ function inferSelector(
           confidence: near.score,
           review: true,
         }
-      : { reason: "no matching epic or project, so using a label", review: false },
+      : { reason: "no matching epic, milestone or project, so using a label", review: false },
   };
 }
 
@@ -355,6 +357,13 @@ function proposePriorityMap(priorities: string[], notes: SetupNote[]) {
 
 // ── field ownership ──────────────────────────────────────────────────────────
 
+const TRACKER_NAMES: Record<string, string> = {
+  jira: "Jira",
+  github: "GitHub",
+  linear: "Linear",
+  gitlab: "GitLab",
+};
+
 function proposeFieldOwner(snapshot: TrackerSnapshot, notes: SetupNote[]) {
   const { activity } = snapshot;
   const owners: Record<string, string> = {};
@@ -367,25 +376,28 @@ function proposeFieldOwner(snapshot: TrackerSnapshot, notes: SetupNote[]) {
     return owners;
   }
   const people = (field: keyof typeof DEFAULT_FIELD_OWNERS) => activity.edits[field]?.people ?? 0;
-  if (people("description") === 0) {
+  const seen = (field: keyof typeof DEFAULT_FIELD_OWNERS) =>
+    activity.tracked === undefined || activity.tracked.includes(field);
+  const tracker = TRACKER_NAMES[snapshot.provider] ?? snapshot.provider;
+  if (seen("description") && people("description") === 0) {
     owners.description = "local";
     notes.push({
       path: "fieldOwner.description",
-      reason: `nobody edited a description in Jira across ${activity.issues} recently changed issues; ImpCom owns descriptions, which also avoids rich-text round-trip noise`,
+      reason: `nobody edited a description in ${tracker} across ${activity.issues} recently changed issues; ImpCom owns descriptions, which also avoids rich-text round-trip noise`,
       review: false,
     });
   }
   if (people("priority") > 0) {
     notes.push({
       path: "fieldOwner.priority",
-      reason: `people set priority in Jira (${people("priority")} edits), so it stays tracker-owned`,
+      reason: `people set priority in ${tracker} (${people("priority")} edits), so it stays tracker-owned`,
       review: false,
     });
   }
   if (people("blockedBy") > 0) {
     notes.push({
       path: "fieldOwner.blockedBy",
-      reason: `people link issues in Jira (${people("blockedBy")} edits); ImpCom keeps dependencies and shows those as suggestions. Set blockedBy to "newest" to pull them instead`,
+      reason: `people link issues in ${tracker} (${people("blockedBy")} edits); ImpCom keeps dependencies and shows those as suggestions. Set blockedBy to "newest" to pull them instead`,
       review: true,
     });
   }

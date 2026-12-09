@@ -110,7 +110,7 @@ describe("proposeTarget", () => {
     });
     expect(note("tags.mobile")?.review).toBe(true);
     expect(note("tags.docs")).toMatchObject({
-      reason: "no matching epic or project, so using a label",
+      reason: "no matching epic, milestone or project, so using a label",
     });
   });
 
@@ -170,6 +170,41 @@ describe("proposeTarget", () => {
     expect(
       proposeTarget({ base, snapshot: snapshot(), tags: [] }).config.priorityMap,
     ).toBeUndefined();
+  });
+
+  it("binds a tag to a matching milestone", () => {
+    const { config, notes } = proposeTarget({
+      base: { provider: "github", repo: "acme/app" },
+      snapshot: snapshot({
+        provider: "github",
+        project: "acme/app",
+        projects: [{ key: "acme/app", name: "acme/app" }],
+        statuses: [],
+        containers: [{ kind: "milestone", key: "Release 1", name: "Release 1" }],
+      }),
+      tags: [tag("release-1")],
+    });
+    expect(config.tags).toEqual({ "release-1": { milestone: "Release 1" } });
+    expect(notes.find((n) => n.path === "tags.release-1")?.reason).toMatch(/^matched milestone/);
+    expect(config.statusMap).toBeUndefined();
+  });
+
+  it("leaves description ownership alone when the tracker cannot see description edits", () => {
+    const { config, notes } = proposeTarget({
+      base: { provider: "github", repo: "acme/app" },
+      snapshot: snapshot({
+        provider: "github",
+        activity: {
+          issues: 40,
+          days: 30,
+          edits: { priority: { people: 3, impcom: 0 } },
+          tracked: ["title", "status", "priority", "blockedBy"],
+        },
+      }),
+      tags: [],
+    });
+    expect(config.fieldOwner).toBeUndefined();
+    expect(notes.find((n) => n.path === "fieldOwner.priority")?.reason).toMatch(/in GitHub/);
   });
 
   it("tunes ownership from activity: unedited descriptions become ImpCom's", () => {

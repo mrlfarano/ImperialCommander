@@ -20,6 +20,7 @@ const factories = new Map<TrackerProvider, TrackerAdapterFactory>();
 
 const BUILT_IN: Partial<Record<TrackerProvider, () => Promise<TrackerAdapterFactory>>> = {
   jira: async () => (await import("./jira/index.js")).createJiraAdapter,
+  github: async () => (await import("./github/index.js")).createGitHubAdapter,
 };
 
 export function registerTrackerAdapter(

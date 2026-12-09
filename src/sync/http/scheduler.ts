@@ -38,6 +38,11 @@ export interface SchedulerOptions {
   perKeyWindows?: readonly RateWindow[];
   /** Statuses worth retrying. Default 429 and 503. */
   retryStatuses?: readonly number[];
+  /**
+   * When Retry-After asks for longer than maxDelayMs, return the response at once instead of
+   * waiting a capped time and retrying into the same limit (GitHub's hourly create cap).
+   */
+  giveUpOverMaxDelay?: boolean;
   clock?: SchedulerClock;
   random?: () => number;
 }
@@ -89,6 +94,7 @@ export class RequestScheduler {
   private readonly globalWindows: readonly RateWindow[];
   private readonly perKeyWindows: readonly RateWindow[];
   private readonly retryStatuses: ReadonlySet<number>;
+  private readonly giveUpOverMaxDelay: boolean;
   private readonly clock: SchedulerClock;
   private readonly random: () => number;
 
@@ -105,6 +111,7 @@ export class RequestScheduler {
     this.globalWindows = options.globalWindows ?? [];
     this.perKeyWindows = options.perKeyWindows ?? [];
     this.retryStatuses = new Set(options.retryStatuses ?? [429, 503]);
+    this.giveUpOverMaxDelay = options.giveUpOverMaxDelay ?? false;
     this.clock = options.clock ?? systemClock;
     this.random = options.random ?? Math.random;
   }
@@ -138,6 +145,9 @@ export class RequestScheduler {
         return response;
       }
       const retryAfter = parseRetryAfter(response.headers.get("retry-after"), this.clock.now());
+      if (this.giveUpOverMaxDelay && retryAfter !== undefined && retryAfter > this.maxDelayMs) {
+        return response;
+      }
       // Drain the body so the connection can be reused.
       await response.body?.cancel().catch(() => undefined);
       await this.clock.sleep(
