@@ -17,7 +17,7 @@ import {
 } from "../../src/sync/jira/mapping.js";
 import { type SyncState, cursorKey, emptySyncState } from "../../src/sync/state.js";
 import { type TrackerTarget, parseTrackerTargets } from "../../src/sync/targets.js";
-import { type RemoteIssue, UnsupportedOperationError } from "../../src/sync/tracker.js";
+import type { RemoteIssue } from "../../src/sync/tracker.js";
 import { FakeJira, type FakeJiraOptions } from "../support/fake-jira.js";
 
 const SYNC_ID = "3f2a9c1e-7b4d-4e8a-9c0f-1234567890ab";
@@ -390,29 +390,6 @@ describe("JiraAdapter.findByMarker", () => {
 
     jira.put({ key: "ICM-2", labels: [label] });
     expect((await adapter.findByMarker(scope, SYNC_ID))?.externalKey).toBe("ICM-2");
-  });
-});
-
-describe("JiraAdapter push side", () => {
-  it("does not write yet", async () => {
-    const { adapter } = setup();
-    const scope = await adapter.resolveScope({ label: "ic-master" });
-    const ref = { externalId: "1" };
-    await expect(
-      adapter.create(scope, {
-        syncId: SYNC_ID,
-        title: "x",
-        description: "",
-        status: "pending",
-        priority: null,
-        blockedBy: [],
-      }),
-    ).rejects.toBeInstanceOf(UnsupportedOperationError);
-    await expect(adapter.update(ref, { title: "y" })).rejects.toBeInstanceOf(
-      UnsupportedOperationError,
-    );
-    await expect(adapter.close(ref, "done")).rejects.toBeInstanceOf(UnsupportedOperationError);
-    expect(adapter.capabilities).toMatchObject({ pull: true, update: false });
   });
 });
 

@@ -293,6 +293,13 @@ This needs a per-task `updatedAt`. Add it as an optional field that the reposito
 - **Values.** Status maps through `statusMap`, then well-known names (Backlog, In Review, Won't Do…), then the status category. Priority maps through `priorityMap`, then well-known names. Descriptions go from ADF to Markdown with a small built-in converter (`src/sync/jira/adf.ts`) instead of a dependency.
 - **Not yet.** Push and dependencies are unsupported until tasks 11 and 12, so the adapter is not registered yet.
 
+*Implementation note (tracker-sync 11):* the Jira adapter now pushes, and is a built-in in the registry (loaded lazily; a test override no longer erases it).
+- **Create.** One `POST /issue` carries the marker label, the tag's label, the epic as `parent`, the component, the ADF description (`marklassian`, pinned) and the mapped priority. So even a create that times out is findable by label. The `impcom.sync` property holds `{syncId}`; the tag and baseHash from the original sketch are left out, because the local state already has them.
+- **Status.** It moves by transitions toward the status name (`statusMap`, else Backlog / In Review / Won't Do…), else any status of the category. It can step through an intermediate category, up to 4 hops, and fills a required resolution. A workflow that offers no path raises `JiraTransitionError` for that task only.
+- **Priority.** If Jira rejects priority because it is not on the project's screens, the adapter stops sending it.
+- **Lossy round trips.** The engine gained an optional `roundTrip` hook. If a pulled description equals the base or the local value after Markdown → ADF → Markdown, it is not an edit. The base also keeps the tracker's `nativeStatus`. If the issue still sits on that same Jira status, a lossy status mapping (review stored as "In Progress") is not read as a remote change.
+- **Contract suite.** `runTrackerContract` runs against the Jira adapter over the fake REST API. The archived-issue case is skipped because Jira search never returns archived issues; a deleted issue surfaces as `RemoteNotFoundError` on update instead.
+
 - **Background:** generalize `auto-sync.ts` from Hermes-only to "push on local change" for every target with `autoSync: true`. It already debounces per (project, tag). Add an optional `impcom sync --watch --interval 5m` for polling pulls.
 - **Webhooks:** out of scope for a local CLI. Revisit only with a hosted relay.
 

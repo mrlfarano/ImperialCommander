@@ -1,17 +1,29 @@
 import type { JiraIssue } from "../../src/sync/jira/adapter.js";
 
 /**
- * An in-memory Jira Cloud REST API behind a fetch function, for adapter tests. It understands the
- * JQL the adapter writes (`field = "v"` clauses joined by AND, `updated >= "yyyy-MM-dd HH:mm"`,
- * `ORDER BY`), pages with nextPageToken, and records every request.
+ * An in-memory Jira Cloud REST API behind a fetch function, for adapter tests.
+ *
+ * - Reads: myself, project, issue (with properties), and /search/jql. It understands the JQL the
+ *   adapter writes (`field = "v"` clauses joined by AND, `updated >= "yyyy-MM-dd HH:mm"`,
+ *   `ORDER BY`) and pages with nextPageToken.
+ * - Writes: create, edit, entity properties, and workflow transitions over a configurable
+ *   workflow (by default every status is reachable from every other, like Jira's simplified
+ *   workflow).
+ * - Failure injection for creates, a "priority is not on the screen" mode, and request recording.
  */
+
+type Category = "new" | "indeterminate" | "done";
+
+/** Request JSON as the adapter sent it. The fake reads it loosely, like a server would. */
+// biome-ignore lint/suspicious/noExplicitAny: a test double parsing arbitrary request bodies
+type Body = any;
 
 export interface FakeJiraIssueInput {
   key: string;
   project?: string;
   summary?: string;
   description?: unknown;
-  status?: { name: string; category: "new" | "indeterminate" | "done" };
+  status?: { name: string; category: Category };
   priority?: string | null;
   labels?: string[];
   parent?: string;
@@ -32,9 +44,38 @@ interface StoredIssue {
   labels: string[];
   parent?: string;
   component?: string;
+  issueType: string;
   updated: number;
   properties: Record<string, unknown>;
 }
+
+export interface FakeWorkflowTransition {
+  name?: string;
+  /** Statuses it starts from. Omit for "from any status". */
+  from?: string[];
+  to: string;
+  requireResolution?: boolean;
+}
+
+export interface FakeWorkflow {
+  statuses: Record<string, Category>;
+  transitions: FakeWorkflowTransition[];
+}
+
+/** Jira's simplified workflow, plus Backlog, In Review and Won't Do. */
+export const DEFAULT_WORKFLOW: FakeWorkflow = {
+  statuses: {
+    "To Do": "new",
+    Backlog: "new",
+    "In Progress": "indeterminate",
+    "In Review": "indeterminate",
+    Done: "done",
+    "Won't Do": "done",
+  },
+  transitions: ["To Do", "Backlog", "In Progress", "In Review", "Done", "Won't Do"].map((to) => ({
+    to,
+  })),
+};
 
 export interface FakeJiraOptions {
   projects?: string[];
@@ -43,12 +84,16 @@ export interface FakeJiraOptions {
   overlap?: boolean;
   timeZone?: string;
   startAt?: string;
+  workflow?: FakeWorkflow;
+  /** False: priority is not on the create/edit screens, so Jira rejects it. */
+  priorityEditable?: boolean;
 }
 
 export interface FakeJiraRequest {
   method: string;
   path: string;
   query: URLSearchParams;
+  body?: unknown;
 }
 
 export class FakeJira {
@@ -59,6 +104,9 @@ export class FakeJira {
   private readonly pageSize: number;
   private readonly overlap: boolean;
   private readonly timeZone: string;
+  private readonly workflow: FakeWorkflow;
+  private readonly priorityEditable: boolean;
+  private readonly createFailures: Array<"before" | "after"> = [];
   private clock: number;
   private nextId = 10_000;
 
@@ -67,13 +115,14 @@ export class FakeJira {
     this.pageSize = options.pageSize ?? 2;
     this.overlap = options.overlap ?? false;
     this.timeZone = options.timeZone ?? "UTC";
+    this.workflow = options.workflow ?? DEFAULT_WORKFLOW;
+    this.priorityEditable = options.priorityEditable ?? true;
     this.clock = Date.parse(options.startAt ?? "2026-12-09T09:00:00.000Z");
   }
 
   /** Create or replace an issue. Every write moves the clock on by a second. */
   put(input: FakeJiraIssueInput): JiraIssue {
     const existing = this.issues.get(input.key);
-    this.clock += 1000;
     const issue: StoredIssue = {
       id: existing?.id ?? String(this.nextId++),
       key: input.key,
@@ -85,7 +134,8 @@ export class FakeJira {
       labels: input.labels ?? existing?.labels ?? [],
       parent: input.parent ?? existing?.parent,
       component: input.component ?? existing?.component,
-      updated: input.updated ? Date.parse(input.updated) : this.clock,
+      issueType: existing?.issueType ?? "Task",
+      updated: input.updated ? Date.parse(input.updated) : this.tick(),
       properties: input.properties ?? existing?.properties ?? {},
     };
     this.issues.set(issue.key, issue);
@@ -97,18 +147,45 @@ export class FakeJira {
     return this.put({ key, ...patch, updated: undefined });
   }
 
+  /** Delete an issue outright. */
+  remove(key: string): void {
+    this.issues.delete(key);
+  }
+
+  get(key: string): (JiraIssue & { issueType: string }) | undefined {
+    const issue = this.issues.get(key);
+    return issue ? { ...this.toJson(issue), issueType: issue.issueType } : undefined;
+  }
+
+  all(): JiraIssue[] {
+    return [...this.issues.values()].map((issue) => this.toJson(issue));
+  }
+
+  /** Make the next create fail with a 500, either before or after the issue is stored. */
+  failNextCreate(mode: "before" | "after"): void {
+    this.createFailures.push(mode);
+  }
+
   searches(): string[] {
     return this.requests
       .filter((r) => r.path === "/rest/api/3/search/jql")
       .map((r) => r.query.get("jql") ?? "");
   }
 
+  writes(): FakeJiraRequest[] {
+    return this.requests.filter((r) => r.method !== "GET");
+  }
+
   readonly fetch = (async (input: string | URL | Request, init: RequestInit = {}) => {
     const url = new URL(String(input));
     const method = init.method ?? "GET";
     const path = url.pathname;
-    this.requests.push({ method, path, query: url.searchParams });
+    const body = typeof init.body === "string" ? JSON.parse(init.body) : undefined;
+    this.requests.push({ method, path, query: url.searchParams, body });
+    return this.route(method, path, url.searchParams, body);
+  }) as typeof fetch;
 
+  private route(method: string, path: string, query: URLSearchParams, body: Body): Response {
     if (path === "/rest/api/3/myself") {
       return json(200, { accountId: "acc-1", displayName: "Sync Bot", timeZone: this.timeZone });
     }
@@ -119,20 +196,123 @@ export class FakeJira {
         ? json(200, { id: "1", key })
         : json(404, { errorMessages: [`No project could be found with key '${key}'.`] });
     }
-    const issue = /^\/rest\/api\/3\/issue\/([^/]+)$/.exec(path);
-    if (issue && method === "GET") {
-      const found = this.find(decodeURIComponent(issue[1] ?? ""));
-      return found
-        ? json(200, this.toJson(found))
-        : json(404, {
-            errorMessages: ["Issue does not exist or you do not have permission to see it."],
-          });
-    }
-    if (path === "/rest/api/3/search/jql" && method === "GET") {
-      return this.search(url.searchParams);
+    if (path === "/rest/api/3/search/jql" && method === "GET") return this.search(query);
+    if (path === "/rest/api/3/issue" && method === "POST") return this.create(body);
+
+    const issuePath = /^\/rest\/api\/3\/issue\/([^/]+)(\/.*)?$/.exec(path);
+    if (issuePath) {
+      const issue = this.find(decodeURIComponent(issuePath[1] ?? ""));
+      if (!issue) {
+        return json(404, {
+          errorMessages: ["Issue does not exist or you do not have permission to see it."],
+        });
+      }
+      const rest = issuePath[2] ?? "";
+      if (rest === "" && method === "GET") return json(200, this.toJson(issue));
+      if (rest === "" && method === "PUT") return this.editFields(issue, body);
+      if (rest === "/transitions" && method === "GET") return this.listTransitions(issue);
+      if (rest === "/transitions" && method === "POST") return this.transition(issue, body);
+      const property = /^\/properties\/([^/]+)$/.exec(rest);
+      if (property && method === "PUT") {
+        issue.properties[decodeURIComponent(property[1] ?? "")] = body;
+        return new Response(null, { status: 200 });
+      }
     }
     return json(404, { errorMessages: [`FakeJira has no route for ${method} ${path}`] });
-  }) as typeof fetch;
+  }
+
+  private create(body: Body): Response {
+    const fields = body?.fields ?? {};
+    const project = fields.project?.key;
+    if (!this.projects.has(project)) {
+      return json(400, { errors: { project: "valid project is required" } });
+    }
+    if (!fields.summary) return json(400, { errors: { summary: "You must specify a summary." } });
+    if (fields.priority && !this.priorityEditable) return priorityRejected();
+
+    const failure = this.createFailures.shift();
+    if (failure === "before") return json(500, { errorMessages: ["Internal server error"] });
+
+    const number =
+      Math.max(
+        0,
+        ...[...this.issues.values()]
+          .filter((issue) => issue.project === project)
+          .map((issue) => Number(issue.key.split("-")[1])),
+      ) + 1;
+    const issue: StoredIssue = {
+      id: String(this.nextId++),
+      key: `${project}-${number}`,
+      project,
+      summary: fields.summary,
+      description: fields.description ?? null,
+      status: { name: "To Do", category: "new" },
+      priority: fields.priority?.name ?? "Medium",
+      labels: fields.labels ?? [],
+      parent: fields.parent?.key,
+      component: fields.components?.[0]?.name,
+      issueType: fields.issuetype?.name ?? "Task",
+      updated: this.tick(),
+      properties: {},
+    };
+    this.issues.set(issue.key, issue);
+    if (failure === "after") return json(500, { errorMessages: ["Internal server error"] });
+    return json(201, {
+      id: issue.id,
+      key: issue.key,
+      self: `${this.site}/rest/api/3/issue/${issue.id}`,
+    });
+  }
+
+  private editFields(issue: StoredIssue, body: Body): Response {
+    const fields = body?.fields ?? {};
+    if (fields.priority && !this.priorityEditable) return priorityRejected();
+    if ("summary" in fields) issue.summary = fields.summary;
+    if ("description" in fields) issue.description = fields.description;
+    if (fields.priority) issue.priority = fields.priority.name;
+    issue.updated = this.tick();
+    return new Response(null, { status: 204 });
+  }
+
+  private available(issue: StoredIssue) {
+    return this.workflow.transitions
+      .map((t, index) => ({ ...t, id: String(11 + index) }))
+      .filter((t) => t.to !== issue.status.name && (!t.from || t.from.includes(issue.status.name)));
+  }
+
+  private listTransitions(issue: StoredIssue): Response {
+    return json(200, {
+      transitions: this.available(issue).map((t) => ({
+        id: t.id,
+        name: t.name ?? t.to,
+        isAvailable: true,
+        to: { name: t.to, statusCategory: { key: this.workflow.statuses[t.to] } },
+        ...(t.requireResolution
+          ? {
+              fields: {
+                resolution: {
+                  required: true,
+                  allowedValues: [{ name: "Done" }, { name: "Won't Do" }, { name: "Duplicate" }],
+                },
+              },
+            }
+          : {}),
+      })),
+    });
+  }
+
+  private transition(issue: StoredIssue, body: Body): Response {
+    const chosen = this.available(issue).find((t) => t.id === body?.transition?.id);
+    if (!chosen) {
+      return json(400, { errorMessages: ["Transition id is not valid for this issue."] });
+    }
+    if (chosen.requireResolution && !body?.fields?.resolution?.name) {
+      return json(400, { errors: { resolution: "Resolution is required." } });
+    }
+    issue.status = { name: chosen.to, category: this.workflow.statuses[chosen.to] ?? "new" };
+    issue.updated = this.tick();
+    return new Response(null, { status: 204 });
+  }
 
   private search(query: URLSearchParams): Response {
     const jql = query.get("jql") ?? "";
@@ -184,6 +364,11 @@ export class FakeJira {
     return this.issues.get(idOrKey) ?? [...this.issues.values()].find((i) => i.id === idOrKey);
   }
 
+  private tick(): number {
+    this.clock += 1000;
+    return this.clock;
+  }
+
   private toJson(issue: StoredIssue): JiraIssue {
     return {
       id: issue.id,
@@ -195,10 +380,10 @@ export class FakeJira {
         priority: issue.priority === null ? null : { name: issue.priority },
         labels: [...issue.labels],
         updated: jiraTime(issue.updated),
-        issuetype: { name: "Task", subtask: false },
+        issuetype: { name: issue.issueType, subtask: false },
         ...(issue.parent ? { parent: { key: issue.parent } } : {}),
       },
-      properties: { ...issue.properties },
+      properties: structuredClone(issue.properties),
     };
   }
 }
@@ -206,6 +391,14 @@ export class FakeJira {
 /** Jira's timestamp style: 2026-12-09T09:00:01.000+0000 */
 function jiraTime(ms: number): string {
   return new Date(ms).toISOString().replace("Z", "+0000");
+}
+
+function priorityRejected(): Response {
+  return json(400, {
+    errors: {
+      priority: "Field 'priority' cannot be set. It is not on the appropriate screen, or unknown.",
+    },
+  });
 }
 
 function json(status: number, body: unknown): Response {
