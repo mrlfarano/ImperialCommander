@@ -300,6 +300,11 @@ This needs a per-task `updatedAt`. Add it as an optional field that the reposito
 - **Lossy round trips.** The engine gained an optional `roundTrip` hook. If a pulled description equals the base or the local value after Markdown → ADF → Markdown, it is not an edit. The base also keeps the tracker's `nativeStatus`. If the issue still sits on that same Jira status, a lossy status mapping (review stored as "In Progress") is not read as a remote change.
 - **Contract suite.** `runTrackerContract` runs against the Jira adapter over the fake REST API. The archived-issue case is skipped because Jira search never returns archived issues; a deleted issue surfaces as `RemoteNotFoundError` on update instead.
 
+*Implementation note (tracker-sync 12):* Jira dependencies are "Blocks" issue links. The link type is found at run time from `/issueLinkType`: `options.blocksLinkType` if set, else the type named Blocks, else one whose labels mention "blocked by". Without one, `capabilities.dependencies` turns off for the run, so missing links are not read as "every blocker was removed in Jira".
+- **Reading.** Follows the type's labels. On issue X, a blocker sits on the side labelled "is blocked by" (usually `inwardIssue`).
+- **Creating.** Atlassian's docs disagree about which POST field is the link's source, so the adapter checks: after the first link of each run it reads the blocked issue back. If the link landed reversed, it deletes it, posts it the other way and remembers that. Tests run against both behaviours, and the read-back is also how task 14's sandbox run will confirm it on real Jira.
+- **Engine.** Adapters may report blockers as `blockedByExternalIds` (the tracker's own ids); the engine maps them to sync ids through its bindings. `setRelations` gets `isManaged`, so an adapter never deletes a link to an issue ImpCom does not sync, which a local task could not express.
+
 - **Background:** generalize `auto-sync.ts` from Hermes-only to "push on local change" for every target with `autoSync: true`. It already debounces per (project, tag). Add an optional `impcom sync --watch --interval 5m` for polling pulls.
 - **Webhooks:** out of scope for a local CLI. Revisit only with a hosted relay.
 

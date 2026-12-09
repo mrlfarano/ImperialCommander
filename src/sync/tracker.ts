@@ -53,6 +53,12 @@ export interface RemoteIssue extends CanonicalFields, RemoteRef {
   archived: boolean;
   /** The ImpCom sync id found on the issue through the provider's marker, if any. */
   syncId?: string;
+  /**
+   * Blockers by the tracker's own issue ids, for trackers that cannot see the blockers' markers
+   * (Jira issue links). The engine maps them to sync ids through its bindings, and ignores
+   * blockers it does not sync. When set, it replaces `blockedBy`.
+   */
+  blockedByExternalIds?: string[];
 }
 
 /** What the engine asks an adapter to create. */
@@ -130,10 +136,18 @@ export interface TrackerAdapter {
   /** Only the fields present in `patch` change. Status changes may take several transitions. */
   update(ref: RemoteRef, patch: Partial<CanonicalFields>): Promise<RemoteIssue>;
 
-  /** Replace the issue's parent and blockers. Targets are refs, already resolved by the engine. */
+  /**
+   * Replace the issue's parent and blockers. Targets are refs, already resolved by the engine.
+   * `isManaged` says whether ImpCom syncs an issue: adapters must not remove a relation to an
+   * issue it does not manage, because local tasks cannot express it.
+   */
   setRelations?(
     ref: RemoteRef,
-    relations: { parent?: RemoteRef | null; blockedBy: RemoteRef[] },
+    relations: {
+      parent?: RemoteRef | null;
+      blockedBy: RemoteRef[];
+      isManaged?: (ref: RemoteRef) => boolean;
+    },
   ): Promise<void>;
 
   /** Close without deleting. Used when the local task is removed. */
