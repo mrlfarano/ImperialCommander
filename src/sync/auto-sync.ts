@@ -35,6 +35,10 @@ export function queueHermesKanbanAutoSync(
   if (!autoSyncOperations.has(event.operation)) {
     return;
   }
+  // Writes made by tracker sync itself already match the tracker; syncing them again would echo.
+  if (event.source === "sync") {
+    return;
+  }
 
   const projectRoot = resolveAutoSyncProjectRoot(options);
   if (!projectRoot) {

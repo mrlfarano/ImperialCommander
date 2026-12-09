@@ -39,7 +39,7 @@ export async function assignSyncId(
 ): Promise<string> {
   const { syncId, metadata } = ensureSyncId(task, generate);
   if (metadata) {
-    await repository.update(task.id, { metadata }, { ...options, touch: false });
+    await repository.update(task.id, { metadata }, { ...options, touch: false, source: "sync" });
   }
   return syncId;
 }
