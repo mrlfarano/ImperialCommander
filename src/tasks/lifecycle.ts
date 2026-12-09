@@ -62,7 +62,11 @@ export async function findNextTask(
   repository: TaskRepository,
   options: { tag?: string } = {},
 ): Promise<NextTaskResult | undefined> {
-  const tasks = await repository.findAll({ tag: options.tag });
+  return selectNextTask(await repository.findAll({ tag: options.tag }));
+}
+
+/** The task `next` would pick from these tasks, without reading or writing a store. */
+export function selectNextTask(tasks: Task[]): NextTaskResult | undefined {
   const completed = new Map(
     tasks.map((task) => [String(task.id), isDependencySatisfiedStatus(task.status)]),
   );

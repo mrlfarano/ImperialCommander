@@ -142,3 +142,5 @@ The coding session follows the same contract by hand:
 5. Escalate only real blockers.
 
 The project memory records this as standing feedback.
+
+*Implementation note (autonomy 1):* `autopilot` and `loop` are now plan-only. `autopilot` records a `planned` run in `.imperial/autopilot-state.json`. `loop` simulates its picks on an in-memory copy with `selectNextTask`, so a dependent task appears after its blocker, and it logs `planned iteration=…` lines. Neither command changes a task's status. `--dry-run` is still accepted, but it has no effect. Both commands print a note pointing at `impcom run`.

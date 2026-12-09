@@ -136,10 +136,10 @@ export function createProgram(): Command {
 
   program
     .command("autopilot")
-    .description("Run the offline autonomous TDD workflow for one task")
+    .description("Plan the TDD workflow for one task (plan only; changes no task)")
     .option("--id <id>", "Task id")
     .option("--prompt <prompt>", "Additional implementation prompt")
-    .option("--dry-run", "Plan and persist state without marking the task done")
+    .option("--dry-run", "Accepted for compatibility; autopilot always only plans")
     .option("--project <path>", "Project root for autopilot state")
     .option("--state-file <path>", "Explicit state file")
     .action(async (options: Parameters<typeof autopilotCommand>[0]) => {
@@ -155,7 +155,7 @@ export function createProgram(): Command {
 
   program
     .command("loop")
-    .description("Run an offline autonomous task loop")
+    .description("Plan which tasks a loop would take, in order (plan only; changes no task)")
     .option("--iterations <count>", "Iteration count", Number.parseInt)
     .option("--prompt <preset-or-file>", "Prompt preset or custom file", "default")
     .option("--progress-file <path>", "Progress log path")
