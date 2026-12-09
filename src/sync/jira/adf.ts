@@ -178,18 +178,19 @@ function inlineNode(node: AdfNode): string {
 function applyMarks(text: string, marks: NonNullable<AdfNode["marks"]>): string {
   if (text === "") return "";
   const has = (type: string) => marks.some((mark) => mark.type === type);
+  let out = text;
   if (has("code")) {
-    const ticks = text.includes("`") ? "``" : "`";
-    text = `${ticks}${text}${ticks}`;
+    const ticks = out.includes("`") ? "``" : "`";
+    out = `${ticks}${out}${ticks}`;
   } else {
-    if (has("strike")) text = `~~${text}~~`;
-    if (has("em")) text = `_${text}_`;
-    if (has("strong")) text = `**${text}**`;
+    if (has("strike")) out = `~~${out}~~`;
+    if (has("em")) out = `_${out}_`;
+    if (has("strong")) out = `**${out}**`;
   }
   const link = marks.find((mark) => mark.type === "link");
   const href = link?.attrs?.href;
-  if (typeof href === "string" && href) text = `[${text}](${href})`;
-  return text;
+  if (typeof href === "string" && href) out = `[${out}](${href})`;
+  return out;
 }
 
 function prefixLines(text: string, prefix: string): string {
