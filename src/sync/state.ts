@@ -38,27 +38,45 @@ const FieldConflictSchema = z.object({
   detectedAt: z.string(),
 });
 
-const BindingSchema = z.object({
-  /** Name of the configured tracker target. Seeded from the provider name for v1 rows. */
-  target: z.string().min(1),
-  provider: z.string().min(1),
-  tag: z.string().min(1),
-  taskId: z.string().min(1),
-  /** Absent on rows migrated from v1 until the first v2 run assigns one. */
-  syncId: z.string().min(1).optional(),
-  externalId: z.string().min(1),
-  externalKey: z.string().optional(),
-  url: z.string().optional(),
-  /** Remote `version` (etag or updated timestamp) seen at the last sync. */
-  remoteVersion: z.string().optional(),
-  /** Values both sides agreed on at the last sync. null = unknown, so local wins once. */
-  base: CanonicalFieldsSchema.nullable(),
-  baseHash: z.string().nullable(),
-  state: z.enum(["active", "pending-create", "tombstoned"]),
-  conflicts: z.array(FieldConflictSchema).optional(),
-  tombstonedAt: z.string().optional(),
-  lastSyncedAt: z.string(),
-});
+const BindingSchema = z
+  .object({
+    /** Name of the configured tracker target. Seeded from the provider name for v1 rows. */
+    target: z.string().min(1),
+    provider: z.string().min(1),
+    tag: z.string().min(1),
+    taskId: z.string().min(1),
+    /** Absent on rows migrated from v1 until the first v2 run assigns one. */
+    syncId: z.string().min(1).optional(),
+    /** Empty only while `pending-create`: the intent is recorded before the remote create runs. */
+    externalId: z.string(),
+    externalKey: z.string().optional(),
+    url: z.string().optional(),
+    /** Remote `version` (etag or updated timestamp) seen at the last sync. */
+    remoteVersion: z.string().optional(),
+    /** Values both sides agreed on at the last sync. null = unknown, so local wins once. */
+    base: CanonicalFieldsSchema.nullable(),
+    baseHash: z.string().nullable(),
+    state: z.enum(["active", "pending-create", "tombstoned"]),
+    conflicts: z.array(FieldConflictSchema).optional(),
+    tombstonedAt: z.string().optional(),
+    lastSyncedAt: z.string(),
+  })
+  .superRefine((binding, ctx) => {
+    if (binding.state !== "pending-create" && binding.externalId.length === 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["externalId"],
+        message: `A ${binding.state} binding needs an externalId.`,
+      });
+    }
+    if (binding.state === "pending-create" && !binding.syncId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["syncId"],
+        message: "A pending-create binding needs a syncId so a retry can find the issue by marker.",
+      });
+    }
+  });
 
 const CursorSchema = z.object({
   since: z.string().optional(),
@@ -75,6 +93,7 @@ const SyncStateSchema = z.object({
 export type Binding = z.infer<typeof BindingSchema>;
 export type SyncState = z.infer<typeof SyncStateSchema>;
 export type BindingState = Binding["state"];
+export type FieldConflict = z.infer<typeof FieldConflictSchema>;
 
 export interface SyncStatePathOptions extends ProjectPathOptions {
   statePath?: string;
