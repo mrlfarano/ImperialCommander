@@ -29,10 +29,12 @@ import {
   statusToGitHub,
   withLabel,
 } from "./mapping.js";
+import { type ProjectItem, ProjectStatus, projectStatusConfig } from "./project.js";
 
 /** The parts of a GitHub issue the adapter reads. */
 export interface GitHubIssue {
   id: number;
+  node_id?: string;
   number: number;
   title: string;
   body?: string | null;
@@ -84,12 +86,24 @@ export class GitHubAdapter implements TrackerAdapter {
   private login?: string | null;
   /** `<since> <etag>` of the first listing page, saved in the cursor for the next run. */
   private listingEtag?: string;
+  /** Status through a Projects v2 field instead of labels, when options.status says so. */
+  private readonly project?: ProjectStatus;
+  /** Project items by issue node id, from the last listing. */
+  private items = new Map<string, ProjectItem>();
 
   constructor(options: GitHubAdapterOptions) {
     this.client = options.client;
     this.target = options.target;
     this.dryRun = options.dryRun ?? false;
-    this.scheme = labelScheme(options.target.statusMap, options.target.priorityMap);
+    const scheme = labelScheme(options.target.statusMap, options.target.priorityMap);
+    const project = projectStatusConfig(options.target.options, options.target.repo ?? "");
+    if (project) {
+      this.project = new ProjectStatus(options.client, project, options.target.statusMap);
+      // The project field holds the status; no status labels.
+      this.scheme = { ...scheme, status: {} };
+    } else {
+      this.scheme = scheme;
+    }
   }
 
   async resolveScope(selector: TagSelector): Promise<ResolvedScope> {
@@ -111,6 +125,7 @@ export class GitHubAdapter implements TrackerAdapter {
       }
       throw error;
     }
+    await this.project?.check();
     const data: ScopeData = { repo };
     if (selector.milestone) data.milestone = await this.milestoneNumber(repo, selector.milestone);
     return { provider: this.provider, selector, data: { ...data } };
@@ -134,14 +149,34 @@ export class GitHubAdapter implements TrackerAdapter {
       etag: etag && etagSince === (since ?? "") ? etag : undefined,
     });
     this.listingEtag = page.etag ? `${since ?? ""} ${page.etag}` : undefined;
-    if (page.notModified) return;
-    for (;;) {
+    if (this.project) this.items = await this.project.items();
+    const seen = new Set<number>();
+    while (!page.notModified) {
       for (const issue of page.data) {
         if (issue.pull_request) continue;
+        seen.add(issue.number);
         yield await this.toRemote(repo, issue);
       }
-      if (!page.next) return;
+      if (!page.next) break;
       page = await this.client.request<GitHubIssue[]>("GET", page.next);
+    }
+    if (!this.project) return;
+
+    // A project field change need not touch the issue itself, so the issue listing can miss it.
+    for (const item of this.items.values()) {
+      if (item.repo !== repo || seen.has(item.issueNumber)) continue;
+      if (since && Date.parse(item.updatedAt) < Date.parse(since)) continue;
+      const issue = await this.client
+        .get<GitHubIssue>(`/repos/${repo}/issues/${item.issueNumber}`)
+        .catch((error: unknown) => {
+          if (error instanceof GitHubApiError && (error.status === 404 || error.status === 410)) {
+            return undefined;
+          }
+          throw error;
+        });
+      if (!issue || issue.pull_request || !inScope(issue, scope.selector.label, milestone))
+        continue;
+      yield await this.toRemote(repo, issue);
     }
   }
 
@@ -204,13 +239,17 @@ export class GitHubAdapter implements TrackerAdapter {
         }
         throw error;
       });
+    const item =
+      this.project && issue.node_id
+        ? await this.project.set(issue.node_id, draft.status)
+        : undefined;
     if (target.state === "closed") {
       issue = await this.client.patch<GitHubIssue>(`/repos/${repo}/issues/${issue.number}`, {
         state: "closed",
         state_reason: target.stateReason,
       });
     }
-    return this.toRemote(repo, issue, []);
+    return this.toRemote(repo, issue, [], item);
   }
 
   async update(ref: RemoteRef, patch: Partial<CanonicalFields>): Promise<RemoteIssue> {
@@ -251,13 +290,17 @@ export class GitHubAdapter implements TrackerAdapter {
       body.labels = labels;
     }
 
+    const item =
+      this.project && patch.status !== undefined && current.node_id
+        ? await this.project.set(current.node_id, patch.status)
+        : undefined;
     const updated =
       Object.keys(body).length > 0
         ? await this.notFoundAsRemote(ref, () =>
             this.client.patch<GitHubIssue>(`/repos/${repo}/issues/${number}`, body),
           )
         : current;
-    return this.toRemote(repo, updated);
+    return this.toRemote(repo, updated, undefined, item);
   }
 
   close(ref: RemoteRef, reason: "done" | "cancelled"): Promise<RemoteIssue> {
@@ -306,8 +349,8 @@ export class GitHubAdapter implements TrackerAdapter {
       account: login ? { id: login, name: login } : undefined,
       project: repo,
       projects: [{ key: repo, name: repo }],
-      // Open/closed plus ImpCom's own labels: there is no workflow for setup to map.
-      statuses: [],
+      // Label mode has no workflow for setup to map; a project field does.
+      statuses: this.project ? await this.project.statuses() : [],
       issueTypes: [],
       priorities: [],
       linkTypes: [],
@@ -333,22 +376,36 @@ export class GitHubAdapter implements TrackerAdapter {
     repo: string,
     issue: GitHubIssue,
     knownBlockers?: string[],
+    knownItem?: ProjectItem,
   ): Promise<RemoteIssue> {
     const labels = labelNames(issue.labels);
     const state = { state: issue.state, state_reason: issue.state_reason, labels };
     const { description, syncId } = parseBody(issue.body);
+    const item = knownItem ?? (issue.node_id ? this.items.get(issue.node_id) : undefined);
+    if (knownItem && issue.node_id) this.items.set(issue.node_id, knownItem);
+    // A project edit moves the item's time, not always the issue's: the later one is the version.
+    const updatedAt =
+      item && Date.parse(item.updatedAt) > Date.parse(issue.updated_at)
+        ? item.updatedAt
+        : issue.updated_at;
     const remote: RemoteIssue = {
       externalId: String(issue.id),
       externalKey: issueKey(repo, issue.number),
       url: issue.html_url,
       title: issue.title,
       description,
-      status: statusFromGitHub(state, this.scheme),
-      nativeStatus: nativeStatus(state, this.scheme),
+      status:
+        this.project && issue.state === "open"
+          ? this.project.statusFor(item?.option)
+          : statusFromGitHub(state, this.scheme),
+      nativeStatus:
+        this.project && issue.state === "open"
+          ? `open:project:${item?.option ?? ""}`
+          : nativeStatus(state, this.scheme),
       priority: priorityFromGitHub(labels, this.scheme),
       blockedBy: [],
-      updatedAt: issue.updated_at,
-      version: issue.updated_at,
+      updatedAt,
+      version: updatedAt,
       archived: false,
       ...(syncId ? { syncId } : {}),
     };
@@ -532,4 +589,18 @@ function splitEtag(value: string | undefined): [string | undefined, string | und
   if (!value) return [undefined, undefined];
   const space = value.indexOf(" ");
   return space < 0 ? ["", value] : [value.slice(0, space), value.slice(space + 1)];
+}
+
+function inScope(
+  issue: GitHubIssue,
+  label: string | undefined,
+  milestone: number | undefined,
+): boolean {
+  if (
+    label &&
+    !labelNames(issue.labels).some((name) => name.toLowerCase() === label.toLowerCase())
+  ) {
+    return false;
+  }
+  return milestone === undefined || issue.milestone?.number === milestone;
 }
