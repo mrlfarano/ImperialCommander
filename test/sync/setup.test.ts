@@ -189,6 +189,39 @@ describe("proposeTarget", () => {
     expect(config.statusMap).toBeUndefined();
   });
 
+  it("binds a tag to a matching Linear project and maps no state the type already covers", () => {
+    const { config, notes } = proposeTarget({
+      base: { provider: "linear", team: "ENG" },
+      snapshot: snapshot({
+        provider: "linear",
+        project: "ENG",
+        projects: [{ key: "ENG", name: "Engineering" }],
+        statuses: [
+          { name: "Backlog", category: "new", maps: "deferred" },
+          { name: "Ready", category: "new", maps: "pending" },
+          { name: "Building", category: "indeterminate", maps: "in-progress" },
+          { name: "In QA", category: "indeterminate", maps: "review" },
+          { name: "Shipped", category: "done", maps: "done" },
+          { name: "Won't Fix", category: "done", maps: "cancelled" },
+        ],
+        priorities: ["Urgent", "High", "Medium", "Low"],
+        linkTypes: [],
+        issueTypes: [],
+        containers: [
+          { kind: "project", key: "Checkout v2", name: "Checkout v2", deliverable: true },
+        ],
+      }),
+      tags: [tag("checkout-v2"), tag("misc")],
+    });
+    expect(config.tags).toEqual({
+      "checkout-v2": { project: "Checkout v2" },
+      misc: { label: "ic-misc" },
+    });
+    expect(notes.find((n) => n.path === "tags.checkout-v2")?.reason).toMatch(/^matched project/);
+    expect(config.statusMap).toBeUndefined();
+    expect(config.priorityMap).toBeUndefined();
+  });
+
   it("leaves description ownership alone when the tracker cannot see description edits", () => {
     const { config, notes } = proposeTarget({
       base: { provider: "github", repo: "acme/app" },
@@ -470,12 +503,12 @@ describe("impcom sync-setup", () => {
       }),
     ).rejects.toThrow(/IMPCOM_JIRA_TOKEN, IMPCOM_JIRA_EMAIL/);
     await expect(
-      syncSetupCommand("linear", {
+      syncSetupCommand("gitlab", {
         projectRoot,
-        env: { processEnv: { LINEAR_API_KEY: "k" } },
-        team: "ENG",
+        env: { processEnv: { GITLAB_TOKEN: "k" } },
+        project: "acme/app",
       }),
-    ).rejects.toThrow(/No linear adapter/);
+    ).rejects.toThrow(/No gitlab adapter/);
   });
 
   it("is an MCP tool that writes config only when asked", () => {

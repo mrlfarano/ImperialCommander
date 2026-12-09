@@ -131,14 +131,14 @@ function inferSelector(
     };
   }
 
-  // Epics (Jira) and milestones (GitHub, GitLab) hold one deliverable each: bind to a match.
+  // Epics (Jira), milestones (GitHub, GitLab) and Linear projects hold one deliverable each.
   const epics = rank(
     tag,
-    snapshot.containers.filter((c) => c.kind === "epic" || c.kind === "milestone"),
+    snapshot.containers.filter((c) => c.kind === "epic" || c.kind === "milestone" || c.deliverable),
   );
   const best = epics[0];
   if (best && best.score >= threshold) {
-    const kind = best.container.kind as "epic" | "milestone";
+    const kind = best.container.kind;
     return {
       selector: { [kind]: best.container.key },
       note: {
@@ -151,7 +151,9 @@ function inferSelector(
 
   const projects = rank(
     tag,
-    snapshot.containers.filter((c) => c.kind === "project" && c.key !== defaultProject),
+    snapshot.containers.filter(
+      (c) => c.kind === "project" && !c.deliverable && c.key !== defaultProject,
+    ),
   );
   const project = projects[0];
   if (project && project.score >= threshold) {
@@ -302,12 +304,12 @@ export function classifyStatus(name: string, category: string): StatusGuess {
 }
 
 function proposeStatusMap(snapshot: TrackerSnapshot, notes: SetupNote[]) {
-  const best = new Map<TaskStatus, { name: string; guess: StatusGuess }>();
+  const best = new Map<TaskStatus, { name: string; guess: StatusGuess; maps?: TaskStatus }>();
   for (const status of snapshot.statuses) {
     const guess = classifyStatus(status.name, status.category);
     const current = best.get(guess.status);
     if (!current || guess.confidence > current.guess.confidence) {
-      best.set(guess.status, { name: status.name, guess });
+      best.set(guess.status, { name: status.name, guess, maps: status.maps });
     }
     if (guess.confidence < 0.7) {
       notes.push({
@@ -321,7 +323,13 @@ function proposeStatusMap(snapshot: TrackerSnapshot, notes: SetupNote[]) {
   const statusMap: Partial<Record<TaskStatus, string>> = {};
   for (const local of TASK_STATUSES) {
     const pick = best.get(local);
-    if (!pick || DEFAULT_STATUS_NAMES[local].includes(pick.name.toLowerCase())) continue;
+    if (!pick) continue;
+    // Skip what the adapter already reads correctly without a statusMap entry.
+    const mapsAlready =
+      pick.maps !== undefined
+        ? pick.maps === local
+        : DEFAULT_STATUS_NAMES[local].includes(pick.name.toLowerCase());
+    if (mapsAlready) continue;
     statusMap[local] = pick.name;
     notes.push({
       path: `statusMap.${local}`,
