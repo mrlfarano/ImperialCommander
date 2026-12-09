@@ -143,6 +143,14 @@ export interface TrackerAdapter {
   addComment?(ref: RemoteRef, markdown: string): Promise<void>;
 }
 
+/** The issue no longer exists in the tracker (deleted, or never existed). The engine tombstones it. */
+export class RemoteNotFoundError extends Error {
+  constructor(provider: SyncProviderName, ref: string) {
+    super(`${provider} issue ${ref} was not found.`);
+    this.name = "RemoteNotFoundError";
+  }
+}
+
 export class UnsupportedOperationError extends Error {
   constructor(provider: SyncProviderName, operation: string) {
     super(`${provider} does not support ${operation}.`);
