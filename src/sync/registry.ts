@@ -2,8 +2,9 @@ import type { TargetCredentials, TrackerProvider, TrackerTarget } from "./target
 import type { TrackerAdapter } from "./tracker.js";
 
 /**
- * Maps a provider to the code that builds its adapter. Jira, GitHub, Linear and GitLab adapters
- * register themselves here (tracker-sync 9 onward); tests register fakes.
+ * Maps a provider to the code that builds its adapter. Built-in adapters load lazily on first
+ * use (no import cycle, no startup cost); registerTrackerAdapter overrides one, e.g. with a fake
+ * in tests, and unregistering brings the built-in back.
  */
 export interface AdapterContext {
   target: TrackerTarget;
@@ -17,6 +18,10 @@ export type TrackerAdapterFactory = (
 
 const factories = new Map<TrackerProvider, TrackerAdapterFactory>();
 
+const BUILT_IN: Partial<Record<TrackerProvider, () => Promise<TrackerAdapterFactory>>> = {
+  jira: async () => (await import("./jira/index.js")).createJiraAdapter,
+};
+
 export function registerTrackerAdapter(
   provider: TrackerProvider,
   factory: TrackerAdapterFactory,
@@ -28,7 +33,7 @@ export function registerTrackerAdapter(
 }
 
 export function hasTrackerAdapter(provider: TrackerProvider): boolean {
-  return factories.has(provider);
+  return factories.has(provider) || BUILT_IN[provider] !== undefined;
 }
 
 export class AdapterUnavailableError extends Error {
@@ -39,7 +44,8 @@ export class AdapterUnavailableError extends Error {
 }
 
 export async function createTrackerAdapter(context: AdapterContext): Promise<TrackerAdapter> {
-  const factory = factories.get(context.target.provider);
-  if (!factory) throw new AdapterUnavailableError(context.target.provider);
+  const provider = context.target.provider;
+  const factory = factories.get(provider) ?? (await BUILT_IN[provider]?.());
+  if (!factory) throw new AdapterUnavailableError(provider);
   return factory(context);
 }

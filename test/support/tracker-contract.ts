@@ -21,8 +21,12 @@ export interface ContractHarness {
   selector: TagSelector;
   /** A selector the adapter must reject, if it validates selectors. */
   invalidSelector?: TagSelector;
-  /** Archive or delete the issue outside the adapter, the way a person would in the tracker UI. */
-  archive(ref: RemoteRef): Promise<void>;
+  /**
+   * Archive or delete the issue outside the adapter, the way a person would in the tracker UI.
+   * Omit it for trackers whose listings never show archived issues (Jira search drops them; a
+   * deleted issue surfaces as RemoteNotFoundError on the next update instead).
+   */
+  archive?(ref: RemoteRef): Promise<void>;
   /**
    * Statuses that survive a write-then-read unchanged. Open-closed trackers may collapse some
    * (e.g. review into in-progress). Defaults to every ImpCom status.
@@ -168,6 +172,7 @@ export function runTrackerContract(
     });
 
     it("surfaces archived issues so the engine can tombstone them", async () => {
+      if (!h.archive) return;
       const created = await h.adapter.create(scope, draft());
       await h.archive(created);
 

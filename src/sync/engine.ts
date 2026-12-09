@@ -3,7 +3,7 @@ import type { Task, TaskPriority } from "../schemas/index.js";
 import type { TaskRepository } from "../storage/repository.js";
 import { hashFields, taskToCanonical } from "./fields.js";
 import { getSyncId } from "./identity.js";
-import { DEFAULT_FIELD_OWNERS, type FieldOwner, mergeFields } from "./merge.js";
+import { DEFAULT_FIELD_OWNERS, type FieldOwner, fieldEquals, mergeFields } from "./merge.js";
 import { type Binding, type SyncState, cursorKey, setCursor, upsertBinding } from "./state.js";
 import {
   CANONICAL_FIELD_NAMES,
@@ -191,6 +191,40 @@ class EngineRun {
     };
   }
 
+  /**
+   * Trackers that store values in their own format read them back slightly differently (Jira:
+   * Markdown through ADF; a status with no exact match lands on one of the same category). When
+   * the remote value is just what the base or the local value became on the way through, it is
+   * not an edit: use the original.
+   */
+  private absorbRoundTrip(
+    remote: CanonicalFields,
+    base: CanonicalFields | null | undefined,
+    local: CanonicalFields,
+  ): CanonicalFields {
+    const out = { ...remote };
+    const roundTrip = this.o.adapter.roundTrip?.bind(this.o.adapter);
+    if (roundTrip) {
+      for (const field of ["title", "description"] as const) {
+        for (const candidate of [base, local]) {
+          if (!candidate) continue;
+          // An exact match needs no help, and must not be re-read as the other candidate.
+          if (fieldEquals(field, out[field], candidate[field])) break;
+          if (fieldEquals(field, out[field], roundTrip(field, candidate[field]))) {
+            out[field] = candidate[field];
+            break;
+          }
+        }
+      }
+    }
+    // Same tracker status as when the base was agreed: the status did not change remotely, even
+    // if it maps back to a different local status (e.g. "review" stored as "In Progress").
+    if (base && remote.nativeStatus !== undefined && remote.nativeStatus === base.nativeStatus) {
+      out.status = base.status;
+    }
+    return out;
+  }
+
   /** Fields this adapter can carry. Parent is excluded until native subtasks land. */
   private mergeableFields(): CanonicalFieldName[] {
     const caps = this.o.adapter.capabilities;
@@ -241,7 +275,13 @@ class EngineRun {
     const fields = this.mergeableFields();
     const merged = mergeFields({
       local,
-      remote: remoteChanged ? this.remoteFields(remote, binding.base ?? local) : null,
+      remote: remoteChanged
+        ? this.absorbRoundTrip(
+            this.remoteFields(remote, binding.base ?? local),
+            binding.base,
+            local,
+          )
+        : null,
       base: binding.base,
       owners: this.owners,
       times: { local: task.updatedAt, remote: remote?.updatedAt },
@@ -253,9 +293,10 @@ class EngineRun {
     const scalarPush = withoutRelations(merged.push);
     let remoteVersion = remoteChanged ? remote.version : binding.remoteVersion;
 
+    let updated: RemoteIssue | undefined;
     if (Object.keys(scalarPush).length > 0 && this.o.adapter.capabilities.update) {
       if (!this.dryRun) {
-        const updated = await this.o.adapter.update(binding, scalarPush);
+        updated = await this.o.adapter.update(binding, scalarPush);
         remoteVersion = updated.version;
       }
       this.record("push", task, key, Object.keys(scalarPush));
@@ -282,6 +323,12 @@ class EngineRun {
 
     // Blockers are written in the relations pass; until then the base keeps the old value.
     const base = { ...merged.base };
+    // Remember the tracker's own status name, so a lossy status mapping can be recognised later.
+    base.nativeStatus = updated
+      ? updated.nativeStatus
+      : remoteChanged
+        ? remote.nativeStatus
+        : binding.base?.nativeStatus;
     if (!this.o.adapter.capabilities.update && binding.base) {
       // Nothing was sent, so nothing was agreed: keep the old base so the edit is not forgotten.
       for (const field of Object.keys(scalarPush) as CanonicalFieldName[]) {

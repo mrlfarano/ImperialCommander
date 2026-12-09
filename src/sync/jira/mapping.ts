@@ -146,3 +146,68 @@ export function jiraTimestamp(value: string): string {
   const parsed = Date.parse(fixed);
   return Number.isNaN(parsed) ? value : new Date(parsed).toISOString();
 }
+
+export type JiraStatusCategory = "new" | "indeterminate" | "done";
+
+/** Where a local status should land in Jira: preferred status names, then a category. */
+export interface JiraStatusGoal {
+  local: TaskStatus;
+  names: string[];
+  category: JiraStatusCategory;
+}
+
+const DEFAULT_STATUS_NAMES: Record<TaskStatus, string[]> = {
+  pending: ["To Do", "Open"],
+  deferred: ["Backlog"],
+  "in-progress": ["In Progress"],
+  review: ["In Review", "Review", "Code Review"],
+  done: ["Done"],
+  cancelled: ["Won't Do", "Cancelled", "Canceled", "Declined"],
+};
+
+const STATUS_CATEGORY: Record<TaskStatus, JiraStatusCategory> = {
+  pending: "new",
+  deferred: "new",
+  "in-progress": "indeterminate",
+  review: "indeterminate",
+  done: "done",
+  cancelled: "done",
+};
+
+export function statusGoal(
+  local: TaskStatus,
+  statusMap: Partial<Record<TaskStatus, string>> = {},
+): JiraStatusGoal {
+  const mapped = statusMap[local];
+  return {
+    local,
+    names: mapped ? [mapped] : DEFAULT_STATUS_NAMES[local],
+    category: STATUS_CATEGORY[local],
+  };
+}
+
+/** Resolution names to try when a transition insists on one, best first. */
+export function resolutionPreferences(local: TaskStatus): string[] {
+  return local === "cancelled"
+    ? ["Won't Do", "Won't Fix", "Declined", "Cancelled", "Canceled"]
+    : ["Done", "Fixed", "Resolved"];
+}
+
+const DEFAULT_PRIORITY_NAMES: Record<TaskPriority, string> = {
+  high: "High",
+  medium: "Medium",
+  low: "Low",
+};
+
+export function priorityToJira(
+  priority: TaskPriority,
+  priorityMap: Partial<Record<TaskPriority, string>> = {},
+): string {
+  return priorityMap[priority] ?? DEFAULT_PRIORITY_NAMES[priority];
+}
+
+/** "ICM-120" → "ICM". */
+export function projectFromKey(key: string | undefined): string | undefined {
+  const match = key ? /^([A-Z][A-Z0-9_]*)-\d+$/i.exec(key) : null;
+  return match?.[1];
+}

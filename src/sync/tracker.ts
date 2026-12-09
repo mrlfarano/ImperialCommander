@@ -139,6 +139,13 @@ export interface TrackerAdapter {
   /** Close without deleting. Used when the local task is removed. */
   close(ref: RemoteRef, reason: "done" | "cancelled"): Promise<RemoteIssue>;
 
+  /**
+   * How a value reads back after this adapter writes it, for trackers that store text or status
+   * in their own format (Jira: Markdown → ADF → Markdown). The engine uses it so a lossy round
+   * trip is not mistaken for a remote edit. Omit it when values round-trip exactly.
+   */
+  roundTrip?(field: "title" | "description", value: string): string;
+
   listComments?(ref: RemoteRef, since?: string): Promise<RemoteComment[]>;
   addComment?(ref: RemoteRef, markdown: string): Promise<void>;
 }

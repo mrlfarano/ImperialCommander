@@ -179,7 +179,7 @@ Sync is one-way: Imperial Commander stays the source of truth and does not poll 
 
 ## Two-way tracker sync (in progress)
 
-Tracker targets live under `integrations.trackers` in `.imperial-commander/config.json`. Each target names a provider (`jira`, `github`, `linear`, `gitlab`), maps ImpCom tags to a part of the tracker (a label, epic, project and so on), and gives env var *names* for credentials. Values never go in the config. Each provider gets its own adapter, so a target whose adapter has not landed yet reports that clearly. Design: `docs/research/2026-12-09-bidirectional-tracker-sync.md`.
+Tracker targets live under `integrations.trackers` in `.imperial-commander/config.json`. Each target names a provider (`jira`, `github`, `linear`, `gitlab`), maps ImpCom tags to a part of the tracker (a label, epic, project and so on), and gives env var *names* for credentials. Values never go in the config. **Jira works today** (pull and push of title, description, status and priority; dependencies are next). GitHub, Linear and GitLab adapters are still to come, and a target for one of them reports that clearly. Design: `docs/research/2026-12-09-bidirectional-tracker-sync.md`.
 
 ```bash
 impcom --tag auth-v2 sync --target jira-main            # show the plan, change nothing
@@ -195,6 +195,7 @@ impcom --tag auth-v2 sync-unlink 12 --target jira-main   # stop syncing; neither
 
 - `sync-link` lets the issue's values win on the first sync by default; pass `--prefer local` to push the task's values instead.
 - `sync-resolve --take local` keeps ImpCom's value, and the next sync pushes it. `--take remote` writes the tracker's value to the task right away.
+- Jira specifics: set `site`, `project`, and `IMPCOM_JIRA_EMAIL` / `IMPCOM_JIRA_TOKEN` (or `auth.emailEnv` / `auth.tokenEnv`). Scoped API tokens go through Atlassian's API gateway automatically; `options.gateway: "site"` forces the site URL. `defaults.issueType` picks the issue type for new issues (default `Task`). Status changes follow your workflow's transitions: a status of the exact name if one exists (`statusMap` overrides the names), otherwise the closest status of the same category.
 - The same commands are MCP tools: `sync` (with `target`, `allTags`, `direction`), `sync-status`, `sync-resolve`, `sync-link` and `sync-unlink`.
 
 ## Task analysis (priority + complexity)
