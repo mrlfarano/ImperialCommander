@@ -1,6 +1,7 @@
 import { Command } from "commander";
 import { addTaskCommand } from "../commands/add-task.js";
 import { authCommand } from "../commands/auth.js";
+import { autonomyInstallCommand, autonomyShowCommand } from "../commands/autonomy.js";
 import { autopilotCommand } from "../commands/autopilot.js";
 import { boardCommand } from "../commands/board.js";
 import { briefsCommand } from "../commands/briefs.js";
@@ -495,6 +496,26 @@ export function createProgram(): Command {
     .action(async (provider: string, options: Parameters<typeof syncSetupCommand>[1]) => {
       const globalOptions = collectGlobalOptions(program);
       console.log(await syncSetupCommand(provider, { ...options, file: globalOptions.file }));
+    });
+
+  const autonomy = program
+    .command("autonomy")
+    .description("Show the autonomy policy, or write its standing authorization for agents");
+  autonomy
+    .command("show")
+    .description("Print the effective autonomy policy and any problems with it")
+    .option("--project-root <path>", "Project root holding the config")
+    .option("--json", "Print JSON")
+    .action(async (options: { projectRoot?: string; json?: boolean }) => {
+      console.log(await autonomyShowCommand(options));
+    });
+  autonomy
+    .command("install")
+    .description("Write the standing-authorization section into AGENTS.md and CLAUDE.md")
+    .option("--project-root <path>", "Project root holding the config")
+    .option("--dry-run", "Show what would change without writing")
+    .action(async (options: { projectRoot?: string; dryRun?: boolean }) => {
+      console.log(await autonomyInstallCommand(options));
     });
 
   program

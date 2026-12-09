@@ -60,6 +60,11 @@ export const projectConfigSchema = z.object({
      */
     trackers: z.record(z.unknown()),
   }),
+  /**
+   * The autonomy policy. Loose for the same reason as trackers: parseAutonomyPolicy
+   * (src/autonomy/policy.ts) validates it, and an invalid policy only disables autonomy.
+   */
+  autonomy: z.unknown(),
 });
 
 export type ProjectConfig = z.infer<typeof projectConfigSchema>;
@@ -133,6 +138,7 @@ export const defaultConfig: ProjectConfig = {
     },
     trackers: {},
   },
+  autonomy: {},
 };
 
 let configCache: { path: string; config: ProjectConfig } | undefined;

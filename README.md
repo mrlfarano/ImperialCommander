@@ -213,6 +213,34 @@ impcom --tag auth-v2 sync-unlink 12 --target jira-main   # stop syncing; neither
 - GitLab specifics: set `project` (the path, e.g. `group/subgroup/app`) and `GITLAB_TOKEN` (or `auth.tokenEnv`), a token with the `api` scope. Self-managed: set `options.apiUrl` to `https://HOST/api/v4`. Tags map to a label (`{ "label": "ic::master" }`), a milestone by title (`{ "milestone": "v1.0" }`), or another project (`project`). Status uses opened/closed plus scoped labels: `status::in-progress`, `status::review` and `status::deferred` on open issues. Done is closed, and cancelled is closed with `status::cancelled`, because GitLab has no close reason. Priority uses `priority::high|medium|low`. `statusMap` and `priorityMap` rename those labels. ImpCom adds and removes its own labels explicitly, so this also works on Free, where scoped labels are plain labels, and labels people add are left alone. The task's marker is a hidden `<!-- impcom:sync-id=… -->` comment at the end of the description. Dependencies use "is blocked by" links, which need Premium. On Free, ImpCom adds a "relates to" link so people can see the relation, and keeps the blockers in a hidden `<!-- impcom:blocked-by=… -->` comment so they still sync. Set `options.blockingLinks: false` to use that mode on any tier. A moved issue counts as deleted. Pulls use keyset pagination. A rate limit that resets within a minute is waited out; a longer one stops the sync, and the next run resumes. `options.issueType` picks the type for new issues (default `issue`).
 - The same commands are MCP tools: `sync` (with `target`, `allTags`, `direction`), `sync-setup`, `sync-status`, `sync-resolve`, `sync-link` and `sync-unlink`.
 
+## Autonomous delivery (in progress)
+
+The `autonomy` block in project config is the standing authorization: what agents may do on their own, so they don't stop to ask. It is off until you turn it on:
+
+```json
+"autonomy": {
+  "enabled": true,
+  "tags": ["tracker-sync"],
+  "maxParallel": 2,
+  "executor": { "kind": "t3-code", "provider": "claude", "model": "opus" },
+  "allow": { "merge": "on-green", "release": "ask" },
+  "gates": { "ci": "required", "review": "agent" },
+  "retry": { "maxAttempts": 3 },
+  "escalate": { "paths": [".github/workflows/**", "package.json#version"], "maxChangedLines": 1500 },
+  "branch": "ic/{tag}/{id}-{slug}"
+}
+```
+
+```bash
+impcom autonomy show              # the effective policy, with defaults filled in
+impcom autonomy install --dry-run # preview the section for AGENTS.md and CLAUDE.md
+impcom autonomy install           # write it
+```
+
+- Defaults: `merge` is `after-review` (`on-green` or `never` are the alternatives), `release` is `ask`, CI is required, one task runs at a time, and red CI is retried 3 times. Agents escalate when a secret is missing, a conflict survives a rebase, CI stays red after the retries, or a design decision has no sensible default. They also escalate when a change touches a protected path or is too large.
+- An invalid policy disables autonomy instead of resetting the rest of the config. `autonomy show` lists each problem.
+- `autonomy install` writes a generated section between `<!-- impcom:autonomy:start -->` and `<!-- impcom:autonomy:end -->`. Codex and T3 read AGENTS.md and Claude Code reads CLAUDE.md, so every executor sees the permission. Re-running it replaces the section in place. A CLAUDE.md that imports `@AGENTS.md` is left alone.
+
 ## Task analysis (priority + complexity)
 
 - Manual entry with `add-task --no-ai` uses your priority (medium by default) and leaves complexity unset.
