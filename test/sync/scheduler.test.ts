@@ -56,6 +56,24 @@ describe("RequestScheduler retries", () => {
     expect(clock.sleeps).toEqual([3000]);
   });
 
+  it("hands back a 429 at once when asked to give up on waits longer than the cap", async () => {
+    const { clock, scheduler } = setup({ giveUpOverMaxDelay: true });
+    let calls = 0;
+    const hour = await scheduler.schedule(async () => {
+      calls += 1;
+      return respond(429, { "Retry-After": "3600" });
+    });
+    expect(hour.status).toBe(429);
+    expect(calls).toBe(1);
+    expect(clock.sleeps).toEqual([]);
+
+    const replies = [respond(429, { "Retry-After": "30" }), respond(200)];
+    expect((await scheduler.schedule(async () => replies.shift() ?? respond(500))).status).toBe(
+      200,
+    );
+    expect(clock.sleeps).toEqual([30_000]);
+  });
+
   it("backs off exponentially with jitter, then hands back the last response", async () => {
     const { clock, scheduler } = setup({ random: () => 0 });
     let sends = 0;

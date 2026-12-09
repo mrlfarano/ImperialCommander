@@ -91,6 +91,8 @@ export interface TrackerSnapshot {
     issues: number;
     days: number;
     edits: Partial<Record<CanonicalFieldName, { people: number; impcom: number }>>;
+    /** Fields the activity sample can see. Omitted: all of them. A field not listed is unknown. */
+    tracked?: CanonicalFieldName[];
   };
 }
 
@@ -197,6 +199,12 @@ export interface TrackerAdapter {
    * and undo the push. Omit it when versions are not ordered.
    */
   isStaleVersion?(seen: string, known: string): boolean;
+
+  /**
+   * Extra cursor parts to save after a complete listChanged (e.g. GitHub's ETag for the listing
+   * URL). The engine owns `since`; this cannot override it.
+   */
+  pullCursor?(): Partial<Cursor> | undefined;
 
   listComments?(ref: RemoteRef, since?: string): Promise<RemoteComment[]>;
   addComment?(ref: RemoteRef, markdown: string): Promise<void>;

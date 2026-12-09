@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Task, TaskPriority } from "../schemas/index.js";
 import type { TaskRepository } from "../storage/repository.js";
 import { hashFields, taskToCanonical } from "./fields.js";
+import { RateLimitError } from "./http/scheduler.js";
 import { getSyncId } from "./identity.js";
 import { DEFAULT_FIELD_OWNERS, type FieldOwner, fieldEquals, mergeFields } from "./merge.js";
 import { type Binding, type SyncState, cursorKey, setCursor, upsertBinding } from "./state.js";
@@ -110,6 +111,8 @@ class EngineRun {
   private pulledUntil: string | undefined;
   private pulled = false;
   private errors = 0;
+  /** Set when the tracker's rate limit stops the run. Remaining work waits for the next run. */
+  private halted?: RateLimitError;
 
   constructor(private readonly o: SyncEngineOptions) {
     this.state = o.state;
@@ -128,6 +131,7 @@ class EngineRun {
       await this.pull();
     }
     for (const task of this.tasks) {
+      if (this.halted) break;
       await this.guard(String(task.id), () => this.syncTask(task));
     }
     await this.guard(undefined, () => this.handleLocalDeletions());
@@ -142,6 +146,7 @@ class EngineRun {
       const key = cursorKey(this.o.target, this.o.tag);
       this.state = setCursor(this.state, this.o.target, this.o.tag, {
         ...this.state.cursors[key],
+        ...this.o.adapter.pullCursor?.(),
         since: this.pulledUntil ?? this.state.cursors[key]?.since,
       });
     }
@@ -778,9 +783,22 @@ class EngineRun {
   }
 
   private async guard(taskId: string | undefined, step: () => Promise<void>): Promise<void> {
+    if (this.halted) return;
     try {
       await step();
     } catch (error) {
+      if (error instanceof RateLimitError) {
+        // Stop here: every further request would hit the same limit. Unfinished creates stay
+        // pending-create and the cursor stays put, so the next run picks up where this one ended.
+        this.halted = error;
+        this.errors += 1;
+        this.plan.push({
+          action: "error",
+          ...(taskId ? { taskId } : {}),
+          detail: `${error.message} Stopped; the next sync resumes from here.`,
+        });
+        return;
+      }
       if (error instanceof RemoteNotFoundError && taskId !== undefined) {
         const task = this.tasks.find((candidate) => String(candidate.id) === taskId);
         const syncId = this.syncIdByTaskId.get(taskId);
