@@ -114,6 +114,29 @@ describe("sync state", () => {
     expect(await readdir(dir)).toEqual(["sync-state.json"]);
   });
 
+  it("allows a pending create without an externalId, but only with a syncId", async () => {
+    const pending = binding({
+      externalId: "",
+      state: "pending-create",
+      base: null,
+      baseHash: null,
+    });
+    await writeSyncState(upsertBinding(emptySyncState(), pending), opts);
+    await expect(readSyncState(opts)).resolves.toMatchObject({
+      state: { bindings: [{ state: "pending-create", externalId: "" }] },
+    });
+
+    await expect(
+      writeSyncState(upsertBinding(emptySyncState(), { ...pending, syncId: undefined }), opts),
+    ).rejects.toThrow(/syncId/);
+    await expect(
+      writeSyncState(
+        upsertBinding(emptySyncState(), binding({ externalId: "", state: "tombstoned" })),
+        opts,
+      ),
+    ).rejects.toThrow(/externalId/);
+  });
+
   it("refuses to write an invalid state and keeps the old file intact", async () => {
     await writeSyncState(upsertBinding(emptySyncState(), binding()), opts);
     const before = await readFile(opts.statePath, "utf8");
