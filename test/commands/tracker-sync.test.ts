@@ -161,7 +161,6 @@ describe("sync-status", () => {
     await writeConfig({
       "jira-main": jira,
       lin: { provider: "linear", team: "ENG", tags: { master: { label: "x" } } },
-      gl: { provider: "gitlab", project: "acme/app", tags: { master: { label: "x" } } },
       broken: { provider: "jira" },
     });
     await makeTitleConflict();
@@ -176,9 +175,8 @@ describe("sync-status", () => {
       "impcom --tag master sync-resolve 1 --target jira-main --field title --take local|remote",
     );
     expect(text).toContain("lin (linear) — enabled, auto-sync off");
-    expect(text).not.toContain("lin (linear) — enabled, auto-sync off, no adapter yet");
     expect(text).toContain("missing env: LINEAR_API_KEY");
-    expect(text).toContain("gl (gitlab) — enabled, auto-sync off, no adapter yet");
+    expect(text).not.toContain("no adapter yet");
     expect(text).toMatch(/invalid target broken: .*site/);
   });
 

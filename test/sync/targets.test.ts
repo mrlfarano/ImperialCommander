@@ -5,13 +5,10 @@ import { clearConfigCache, defaultConfig, getConfig } from "../../src/config/con
 import type { Task } from "../../src/schemas/index.js";
 import { FileTaskRepository } from "../../src/storage/index.js";
 import { flushAutoSyncs } from "../../src/sync/auto-sync.js";
-import {
-  AdapterUnavailableError,
-  hasTrackerAdapter,
-  registerTrackerAdapter,
-} from "../../src/sync/registry.js";
+import { hasTrackerAdapter, registerTrackerAdapter } from "../../src/sync/registry.js";
 import { TargetConfigError, syncTarget } from "../../src/sync/run-target.js";
 import {
+  TRACKER_PROVIDERS,
   type TrackerTarget,
   engineOptionsFor,
   importRemoteFor,
@@ -244,16 +241,9 @@ describe("syncTarget and auto-sync", () => {
     await expect(run()).rejects.toThrow(/disabled/);
   });
 
-  it("says plainly when a provider has no adapter yet", async () => {
-    await writeConfig({
-      gl: { provider: "gitlab", project: "acme/app", tags: { master: { label: "x" } } },
-    });
-
-    expect(hasTrackerAdapter("linear")).toBe(true);
-    expect(hasTrackerAdapter("gitlab")).toBe(false);
-    await expect(
-      run({ targetName: "gl", env: { processEnv: { GITLAB_TOKEN: "k" } } }),
-    ).rejects.toBeInstanceOf(AdapterUnavailableError);
+  it("has a built-in adapter for every provider", () => {
+    for (const provider of TRACKER_PROVIDERS)
+      expect(hasTrackerAdapter(provider), provider).toBe(true);
   });
 
   it("auto-syncs a user write to every autoSync target that maps the tag, but not sync writes", async () => {

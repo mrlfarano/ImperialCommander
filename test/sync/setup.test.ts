@@ -505,10 +505,10 @@ describe("impcom sync-setup", () => {
     await expect(
       syncSetupCommand("gitlab", {
         projectRoot,
-        env: { processEnv: { GITLAB_TOKEN: "k" } },
+        env: { processEnv: {} },
         project: "acme/app",
       }),
-    ).rejects.toThrow(/No gitlab adapter/);
+    ).rejects.toThrow(/GITLAB_TOKEN/);
   });
 
   it("is an MCP tool that writes config only when asked", () => {
