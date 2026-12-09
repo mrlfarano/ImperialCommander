@@ -294,6 +294,7 @@ describe("JiraAdapter.listChanged", () => {
       nativeStatus: "In Progress",
       priority: "high",
       blockedBy: [],
+      blockedByExternalIds: [],
       updatedAt: "2026-12-09T09:00:08.000Z",
       version: "2026-12-09T09:00:08.000+0000",
       archived: false,

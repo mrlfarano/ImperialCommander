@@ -77,6 +77,26 @@ export const DEFAULT_WORKFLOW: FakeWorkflow = {
   })),
 };
 
+export interface FakeLinkType {
+  id: string;
+  name: string;
+  inward: string;
+  outward: string;
+}
+
+export const DEFAULT_LINK_TYPES: FakeLinkType[] = [
+  { id: "10000", name: "Blocks", inward: "is blocked by", outward: "blocks" },
+  { id: "10001", name: "Relates", inward: "relates to", outward: "relates to" },
+];
+
+interface StoredLink {
+  id: string;
+  typeId: string;
+  /** The link reads "source <outward label> destination", e.g. source blocks destination. */
+  source: string;
+  destination: string;
+}
+
 export interface FakeJiraOptions {
   projects?: string[];
   pageSize?: number;
@@ -87,6 +107,14 @@ export interface FakeJiraOptions {
   workflow?: FakeWorkflow;
   /** False: priority is not on the create/edit screens, so Jira rejects it. */
   priorityEditable?: boolean;
+  linkTypes?: FakeLinkType[];
+  /** Issue linking switched off for the site: /issueLinkType answers 404. */
+  linkingDisabled?: boolean;
+  /**
+   * Which POST /issueLink field is the link's source. Real Jira's behaviour is documented
+   * inconsistently, so tests run the adapter against both.
+   */
+  linkPostSource?: "inwardIssue" | "outwardIssue";
 }
 
 export interface FakeJiraRequest {
@@ -107,6 +135,11 @@ export class FakeJira {
   private readonly workflow: FakeWorkflow;
   private readonly priorityEditable: boolean;
   private readonly createFailures: Array<"before" | "after"> = [];
+  private readonly linkTypes: FakeLinkType[];
+  private readonly linkingDisabled: boolean;
+  private readonly linkPostSource: "inwardIssue" | "outwardIssue";
+  private readonly links: StoredLink[] = [];
+  private nextLinkId = 50_000;
   private clock: number;
   private nextId = 10_000;
 
@@ -117,6 +150,9 @@ export class FakeJira {
     this.timeZone = options.timeZone ?? "UTC";
     this.workflow = options.workflow ?? DEFAULT_WORKFLOW;
     this.priorityEditable = options.priorityEditable ?? true;
+    this.linkTypes = options.linkTypes ?? DEFAULT_LINK_TYPES;
+    this.linkingDisabled = options.linkingDisabled ?? false;
+    this.linkPostSource = options.linkPostSource ?? "inwardIssue";
     this.clock = Date.parse(options.startAt ?? "2026-12-09T09:00:00.000Z");
   }
 
@@ -161,6 +197,31 @@ export class FakeJira {
     return [...this.issues.values()].map((issue) => this.toJson(issue));
   }
 
+  /** Link two issues as a person would in Jira: `blocker` blocks `blocked`. */
+  addBlock(blockerKey: string, blockedKey: string, typeName = "Blocks"): void {
+    const type = this.linkTypes.find((t) => t.name === typeName);
+    const source = this.issues.get(blockerKey);
+    const destination = this.issues.get(blockedKey);
+    if (!type || !source || !destination) throw new Error("addBlock: unknown type or issue");
+    this.links.push({
+      id: String(this.nextLinkId++),
+      typeId: type.id,
+      source: source.id,
+      destination: destination.id,
+    });
+    source.updated = destination.updated = this.tick();
+  }
+
+  /** The truth: every link as "source <outward> destination", by key. */
+  linkList(): Array<{ type: string; source: string; destination: string }> {
+    const keyOf = (id: string) => this.find(id)?.key ?? id;
+    return this.links.map((link) => ({
+      type: this.linkTypes.find((t) => t.id === link.typeId)?.name ?? link.typeId,
+      source: keyOf(link.source),
+      destination: keyOf(link.destination),
+    }));
+  }
+
   /** Make the next create fail with a 500, either before or after the issue is stored. */
   failNextCreate(mode: "before" | "after"): void {
     this.createFailures.push(mode);
@@ -197,6 +258,23 @@ export class FakeJira {
         : json(404, { errorMessages: [`No project could be found with key '${key}'.`] });
     }
     if (path === "/rest/api/3/search/jql" && method === "GET") return this.search(query);
+    if (path === "/rest/api/3/issueLinkType" && method === "GET") {
+      return this.linkingDisabled
+        ? json(404, { errorMessages: ["Issue linking is disabled."] })
+        : json(200, { issueLinkTypes: this.linkTypes });
+    }
+    if (path === "/rest/api/3/issueLink" && method === "POST") return this.createLink(body);
+    const linkPath = /^\/rest\/api\/3\/issueLink\/([^/]+)$/.exec(path);
+    if (linkPath && method === "DELETE") {
+      const index = this.links.findIndex((link) => link.id === linkPath[1]);
+      if (index < 0) return json(404, { errorMessages: ["No issue link with that id."] });
+      const [removed] = this.links.splice(index, 1);
+      for (const id of [removed?.source, removed?.destination]) {
+        const issue = id ? this.find(id) : undefined;
+        if (issue) issue.updated = this.tick();
+      }
+      return new Response(null, { status: 204 });
+    }
     if (path === "/rest/api/3/issue" && method === "POST") return this.create(body);
 
     const issuePath = /^\/rest\/api\/3\/issue\/([^/]+)(\/.*)?$/.exec(path);
@@ -261,6 +339,44 @@ export class FakeJira {
       id: issue.id,
       key: issue.key,
       self: `${this.site}/rest/api/3/issue/${issue.id}`,
+    });
+  }
+
+  private createLink(body: Body): Response {
+    const type = this.linkTypes.find(
+      (t) => t.id === body?.type?.id || (body?.type?.name && t.name === body.type.name),
+    );
+    const ref = (side: Body) => (side?.id ? this.find(side.id) : this.find(side?.key ?? ""));
+    const inward = ref(body?.inwardIssue);
+    const outward = ref(body?.outwardIssue);
+    if (!type || !inward || !outward) {
+      return json(404, { errorMessages: ["Issue link type or issue does not exist."] });
+    }
+    const [source, destination] =
+      this.linkPostSource === "inwardIssue" ? [inward, outward] : [outward, inward];
+    this.links.push({
+      id: String(this.nextLinkId++),
+      typeId: type.id,
+      source: source.id,
+      destination: destination.id,
+    });
+    source.updated = destination.updated = this.tick();
+    return new Response(null, { status: 201 });
+  }
+
+  /** On issue X: "X <outward> other" shows other as outwardIssue; "X <inward> other" as inwardIssue. */
+  private linksOf(issue: StoredIssue): NonNullable<JiraIssue["fields"]["issuelinks"]> {
+    const brief = (id: string) => {
+      const other = this.find(id);
+      return { id, key: other?.key };
+    };
+    return this.links.flatMap((link): NonNullable<JiraIssue["fields"]["issuelinks"]> => {
+      const type = this.linkTypes.find((t) => t.id === link.typeId);
+      if (link.source === issue.id)
+        return [{ id: link.id, type, outwardIssue: brief(link.destination) }];
+      if (link.destination === issue.id)
+        return [{ id: link.id, type, inwardIssue: brief(link.source) }];
+      return [];
     });
   }
 
@@ -382,6 +498,7 @@ export class FakeJira {
         updated: jiraTime(issue.updated),
         issuetype: { name: issue.issueType, subtask: false },
         ...(issue.parent ? { parent: { key: issue.parent } } : {}),
+        issuelinks: this.linksOf(issue),
       },
       properties: structuredClone(issue.properties),
     };

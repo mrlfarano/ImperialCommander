@@ -187,7 +187,11 @@ class EngineRun {
       // A tracker without a priority on this issue does not mean "clear it locally".
       priority: issue.priority ?? fallback.priority,
       parent: undefined,
-      blockedBy: issue.blockedBy,
+      blockedBy: issue.blockedByExternalIds
+        ? issue.blockedByExternalIds
+            .map((externalId) => this.activeByExternalId(externalId)?.syncId)
+            .filter((syncId): syncId is string => syncId !== undefined)
+        : issue.blockedBy,
     };
   }
 
@@ -646,7 +650,10 @@ class EngineRun {
       const refs = resolved.map((blocker) => this.activeBySyncId(blocker) as Binding);
 
       if (!this.dryRun) {
-        await setRelations(binding, { blockedBy: refs });
+        await setRelations(binding, {
+          blockedBy: refs,
+          isManaged: (ref) => this.activeByExternalId(ref.externalId) !== undefined,
+        });
       }
       const base = { ...(binding.base as CanonicalFields), blockedBy: resolved };
       this.save({ ...binding, base, baseHash: hashFields(base) });
@@ -691,6 +698,16 @@ class EngineRun {
     return this.state.bindings.find(
       (binding) =>
         binding.target === this.o.target && binding.tag === this.o.tag && binding.taskId === taskId,
+    );
+  }
+
+  private activeByExternalId(externalId: string): Binding | undefined {
+    return this.state.bindings.find(
+      (binding) =>
+        binding.target === this.o.target &&
+        binding.tag === this.o.tag &&
+        binding.externalId === externalId &&
+        binding.state === "active",
     );
   }
 

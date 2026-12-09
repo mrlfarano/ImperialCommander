@@ -204,14 +204,19 @@ export function runTrackerContract(
       await h.adapter.setRelations(child, { blockedBy: [blocker], parent });
       const reread = await h.adapter.findByMarker(scope, child.syncId as string);
 
-      expect(reread?.blockedBy).toEqual([blockerDraft.syncId]);
+      // Trackers report blockers by sync id, or by their own ids for the engine to map (Jira).
+      if (reread?.blockedByExternalIds) {
+        expect(reread.blockedByExternalIds).toEqual([blocker.externalId]);
+      } else {
+        expect(reread?.blockedBy).toEqual([blockerDraft.syncId]);
+      }
       if (h.adapter.capabilities.subtasks) {
         expect(reread?.parent).toBe(parentDraft.syncId);
       }
 
       await h.adapter.setRelations(child, { blockedBy: [], parent: null });
       const cleared = await h.adapter.findByMarker(scope, child.syncId as string);
-      expect(cleared?.blockedBy).toEqual([]);
+      expect(cleared?.blockedByExternalIds ?? cleared?.blockedBy).toEqual([]);
       expect(cleared?.parent).toBeUndefined();
     });
 

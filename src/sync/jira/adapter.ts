@@ -39,8 +39,13 @@ import {
  * descriptions; the marker is the `ic-<8 hex>` label (sent in the create request itself, so even
  * a create that times out is findable) plus the `impcom.sync` entity property with the full
  * syncId. Status moves through workflow transitions: an exact status name if the workflow has
- * one, else any status of the right category, walking up to four hops. Dependencies arrive in
- * tracker-sync 12.
+ * one, else any status of the right category, walking up to four hops.
+ *
+ * Dependencies are "Blocks" issue links, with the link type found at run time (or named by
+ * `options.blocksLinkType`). Reading follows the link type's labels: on issue X, the other issue
+ * sits on the side labelled "is blocked by" when it blocks X. Which side of POST /issueLink makes
+ * that true is documented inconsistently, so the first link of each run is read back and, if it
+ * landed the wrong way round, replaced the other way and the direction remembered.
  */
 
 /** No status change takes more transitions than this. */
@@ -84,7 +89,36 @@ const ISSUE_FIELDS = [
   "updated",
   "issuetype",
   "parent",
+  "issuelinks",
 ] as const;
+
+type LinkSide = "inwardIssue" | "outwardIssue";
+
+const OTHER_SIDE: Record<LinkSide, LinkSide> = {
+  inwardIssue: "outwardIssue",
+  outwardIssue: "inwardIssue",
+};
+
+interface JiraLinkType {
+  id: string;
+  name?: string;
+  inward?: string;
+  outward?: string;
+}
+
+interface JiraIssueLink {
+  id: string;
+  type?: JiraLinkType;
+  inwardIssue?: { id?: string; key?: string };
+  outwardIssue?: { id?: string; key?: string };
+}
+
+/** The Blocks link type, and which side of a link shows an issue's blockers. */
+interface BlocksLink {
+  type: JiraLinkType;
+  /** On issue X, a blocker of X appears on this side of the link. */
+  blockerSide: LinkSide;
+}
 
 export interface JiraIssue {
   id: string;
@@ -98,6 +132,7 @@ export interface JiraIssue {
     updated?: string;
     issuetype?: { name?: string; subtask?: boolean };
     parent?: { key?: string };
+    issuelinks?: JiraIssueLink[];
   };
   properties?: Record<string, unknown>;
 }
@@ -128,7 +163,7 @@ export class JiraAdapter implements TrackerAdapter {
     statuses: "workflow",
     priority: "native",
     subtasks: false,
-    dependencies: false,
+    dependencies: true,
     comments: false,
   };
 
@@ -136,6 +171,11 @@ export class JiraAdapter implements TrackerAdapter {
   private readonly target: TrackerTarget;
   /** False once Jira says priority is not on this project's screens; then it is not sent. */
   private priorityWritable = true;
+  /** undefined: not looked up yet; null: this site has no Blocks link type. */
+  private blocks?: BlocksLink | null;
+  /** In POST /issueLink, the side the blocker goes on. Checked against a read-back once a run. */
+  private postBlockerSide?: LinkSide;
+  private directionVerified = false;
 
   constructor(options: JiraAdapterOptions) {
     this.client = options.client;
@@ -159,6 +199,7 @@ export class JiraAdapter implements TrackerAdapter {
         { fields: "issuetype" },
       );
     }
+    await this.blocksLink();
     const data: ScopeData = { jql, project };
     return { provider: this.provider, selector, data };
   }
@@ -261,6 +302,38 @@ export class JiraAdapter implements TrackerAdapter {
     });
   }
 
+  /**
+   * Makes the issue's Blocks links match `blockedBy`. Links to issues ImpCom does not manage are
+   * left alone. Parent stays untouched until native subtasks (tracker-sync 18).
+   */
+  async setRelations(
+    ref: RemoteRef,
+    relations: {
+      parent?: RemoteRef | null;
+      blockedBy: RemoteRef[];
+      isManaged?: (ref: RemoteRef) => boolean;
+    },
+  ): Promise<void> {
+    const blocks = await this.blocksLink();
+    if (!blocks) {
+      throw new Error(
+        `Jira site ${this.client.site} has no "Blocks" issue link type; set options.blocksLinkType on target ${this.target.name} to the type to use.`,
+      );
+    }
+    await this.notFoundAsRemote(ref, async () => {
+      const current = await this.blockerLinks(ref.externalId, blocks);
+      const wanted = new Set(relations.blockedBy.map((blocker) => blocker.externalId));
+      for (const blocker of relations.blockedBy) {
+        if (!current.has(blocker.externalId)) await this.addBlock(blocker, ref, blocks);
+      }
+      for (const [blockerId, linkId] of current) {
+        if (wanted.has(blockerId)) continue;
+        if (relations.isManaged && !relations.isManaged({ externalId: blockerId })) continue;
+        await this.client.delete(`/rest/api/3/issueLink/${linkId}`);
+      }
+    });
+  }
+
   /** Markdown goes to Jira as ADF and comes back through adfToMarkdown, not always identical. */
   roundTrip(field: "title" | "description", value: string): string {
     if (field !== "description" || !value.trim()) return value;
@@ -280,14 +353,105 @@ export class JiraAdapter implements TrackerAdapter {
       status: statusFromJira(fields.status, this.target.statusMap),
       nativeStatus: fields.status?.name,
       priority: priorityFromJira(fields.priority, this.target.priorityMap),
-      // Dependencies arrive with tracker-sync 12.
       blockedBy: [],
+      blockedByExternalIds: this.blocks
+        ? [...blockersIn(fields.issuelinks ?? [], this.blocks).keys()]
+        : undefined,
       updatedAt: updated,
       version: fields.updated ?? updated,
       // Jira search never returns archived issues; deleted ones simply disappear.
       archived: false,
       syncId: syncIdFrom(issue.properties?.[JIRA_SYNC_PROPERTY]),
     };
+  }
+
+  /** Finds the Blocks link type once per adapter. */
+  private async blocksLink(): Promise<BlocksLink | null> {
+    if (this.blocks !== undefined) return this.blocks;
+    const wanted =
+      typeof this.target.options.blocksLinkType === "string"
+        ? this.target.options.blocksLinkType.toLowerCase()
+        : undefined;
+    let types: JiraLinkType[] = [];
+    try {
+      const response = await this.client.get<{ issueLinkTypes?: JiraLinkType[] }>(
+        "/rest/api/3/issueLinkType",
+      );
+      types = response.issueLinkTypes ?? [];
+    } catch (error) {
+      // Issue linking can be switched off for a site (404). Then there are no dependencies.
+      if (!(error instanceof JiraApiError && error.status === 404)) throw error;
+    }
+    const label = (text: string | undefined) => (text ?? "").toLowerCase();
+    const type = wanted
+      ? types.find((t) => label(t.name) === wanted)
+      : (types.find((t) => label(t.name) === "blocks") ??
+        types.find(
+          (t) => /blocked by/.test(label(t.inward)) || /blocked by/.test(label(t.outward)),
+        ));
+    if (!type) {
+      // Without a link type there are no dependencies to read; say so, so the engine does not
+      // mistake "no links" for "every blocker was removed in Jira".
+      this.capabilities.dependencies = false;
+      this.blocks = null;
+      return null;
+    }
+    // Usually inward = "is blocked by". A custom type may have the labels the other way round.
+    const blockerSide: LinkSide = /blocked by/.test(label(type.outward))
+      ? "outwardIssue"
+      : "inwardIssue";
+    this.blocks = { type, blockerSide };
+    return this.blocks;
+  }
+
+  /** blocker id → link id, for the issue's current Blocks links. */
+  private async blockerLinks(id: string, blocks: BlocksLink): Promise<Map<string, string>> {
+    const issue = await this.client.get<JiraIssue>(`/rest/api/3/issue/${id}`, {
+      query: { fields: "issuelinks" },
+    });
+    return blockersIn(issue.fields.issuelinks ?? [], blocks);
+  }
+
+  /** Creates "blocker blocks blocked", checking the direction on the first link of the run. */
+  private async addBlock(blocker: RemoteRef, blocked: RemoteRef, blocks: BlocksLink) {
+    // Jira's own examples put the blocker on the side whose label reads "is blocked by" from the
+    // blocked issue; the read-back below corrects this if the site disagrees.
+    const side = this.postBlockerSide ?? blocks.blockerSide;
+    await this.postLink(blocker, blocked, blocks, side);
+    if (this.directionVerified) return;
+
+    const issue = await this.client.get<JiraIssue>(`/rest/api/3/issue/${blocked.externalId}`, {
+      query: { fields: "issuelinks" },
+    });
+    const links = (issue.fields.issuelinks ?? []).filter(
+      (link) => link.type?.id === blocks.type.id,
+    );
+    if (links.some((link) => link[blocks.blockerSide]?.id === blocker.externalId)) {
+      this.postBlockerSide = side;
+      this.directionVerified = true;
+      return;
+    }
+    const reversed = links.find(
+      (link) => link[OTHER_SIDE[blocks.blockerSide]]?.id === blocker.externalId,
+    );
+    if (!reversed) {
+      throw new Error(
+        `Jira did not show the new link between ${blocker.externalKey ?? blocker.externalId} and ${blocked.externalKey ?? blocked.externalId}.`,
+      );
+    }
+    // It landed as "blocked blocks blocker". Replace it the other way round, and keep that.
+    await this.client.delete(`/rest/api/3/issueLink/${reversed.id}`);
+    this.postBlockerSide = OTHER_SIDE[side];
+    this.directionVerified = true;
+    await this.postLink(blocker, blocked, blocks, this.postBlockerSide);
+  }
+
+  private postLink(blocker: RemoteRef, blocked: RemoteRef, blocks: BlocksLink, side: LinkSide) {
+    return this.client.post("/rest/api/3/issueLink", {
+      type: { id: blocks.type.id },
+      [side]: { id: blocker.externalId },
+      [OTHER_SIDE[side]]: { id: blocked.externalId },
+    });
   }
 
   private async fetchIssue(id: string): Promise<RemoteIssue> {
@@ -422,6 +586,16 @@ export class JiraAdapter implements TrackerAdapter {
       throw error;
     }
   }
+}
+
+/** blocker id → link id, from an issue's links. */
+function blockersIn(links: JiraIssueLink[], blocks: BlocksLink): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const link of links) {
+    const blocker = link[blocks.blockerSide]?.id;
+    if (link.type?.id === blocks.type.id && blocker) out.set(blocker, link.id);
+  }
+  return out;
 }
 
 /** Is a status of category `to` one step from `from` toward `goal`? */
