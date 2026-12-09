@@ -59,11 +59,18 @@ export interface RemoteIssue extends CanonicalFields, RemoteRef {
    * blockers it does not sync. When set, it replaces `blockedBy`.
    */
   blockedByExternalIds?: string[];
+  /**
+   * The parent issue, for a native child issue (Jira sub-task, Linear sub-issue, GitHub
+   * sub-issue). Not set for epic membership, which is a scope, not a parent task.
+   */
+  parentRef?: RemoteRef;
 }
 
 /** What the engine asks an adapter to create. */
 export interface RemoteDraft extends CanonicalFields {
   syncId: string;
+  /** Create the issue as a native child of this one (an ImpCom subtask of a synced task). */
+  parentRef?: RemoteRef;
   /**
    * The source task. Only push-only shims (hermes-kanban, t3-code) need it, because their legacy
    * adapters render the whole task themselves.
@@ -153,6 +160,7 @@ export interface TrackerCapabilities {
   /** "workflow" = many statuses reached by transitions; "open-closed" = two states plus labels. */
   statuses: "workflow" | "open-closed";
   priority: "native" | "label" | "none";
+  /** ImpCom subtasks become native child issues (create with `RemoteDraft.parentRef`). */
   subtasks: boolean;
   dependencies: boolean;
   comments: boolean;

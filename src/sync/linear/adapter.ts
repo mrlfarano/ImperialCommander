@@ -52,6 +52,7 @@ export interface LinearIssue {
   trashed?: boolean | null;
   state: LinearState;
   team: { id: string };
+  parent?: { id: string; identifier?: string } | null;
   attachments?: { nodes: Array<{ url: string }> };
   inverseRelations?: { nodes: Array<{ id: string; type: string; issue: { id: string } }> };
 }
@@ -77,6 +78,7 @@ fragment IssueFields on Issue {
   id identifier url title description priority updatedAt archivedAt trashed
   state { id name type position }
   team { id }
+  parent { id identifier }
   attachments(first: 10) { nodes { url } }
   inverseRelations(first: 50) { nodes { id type issue { id } } }
 }`;
@@ -201,7 +203,7 @@ export class LinearAdapter implements TrackerAdapter {
     update: true,
     statuses: "workflow",
     priority: "native",
-    subtasks: false,
+    subtasks: true,
     dependencies: true,
     comments: false,
   };
@@ -288,6 +290,7 @@ export class LinearAdapter implements TrackerAdapter {
       stateId: stateFor(draft.status, states, this.target.statusMap).id,
       ...(projectId ? { projectId } : {}),
       ...(labelId ? { labelIds: [labelId] } : {}),
+      ...(draft.parentRef ? { parentId: draft.parentRef.externalId } : {}),
     };
     let created: LinearIssue | undefined;
     try {
@@ -483,6 +486,9 @@ export class LinearAdapter implements TrackerAdapter {
       version: issue.updatedAt,
       // Linear auto-archives closed issues after a while; that is history, not a deletion.
       archived: Boolean(issue.trashed || (issue.archivedAt && !CLOSED_TYPES.has(issue.state.type))),
+      ...(issue.parent
+        ? { parentRef: { externalId: issue.parent.id, externalKey: issue.parent.identifier } }
+        : {}),
       ...(syncId ? { syncId } : {}),
     };
   }

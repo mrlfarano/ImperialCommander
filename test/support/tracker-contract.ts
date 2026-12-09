@@ -210,14 +210,29 @@ export function runTrackerContract(
       } else {
         expect(reread?.blockedBy).toEqual([blockerDraft.syncId]);
       }
-      if (h.adapter.capabilities.subtasks) {
-        expect(reread?.parent).toBe(parentDraft.syncId);
-      }
 
       await h.adapter.setRelations(child, { blockedBy: [], parent: null });
       const cleared = await h.adapter.findByMarker(scope, child.syncId as string);
       expect(cleared?.blockedByExternalIds ?? cleared?.blockedBy).toEqual([]);
       expect(cleared?.parent).toBeUndefined();
+    });
+
+    it("creates a native child under its parent when the tracker supports subtasks", async () => {
+      if (!h.adapter.capabilities.subtasks) return;
+      const parent = await h.adapter.create(scope, draft({ title: "Parent" }));
+      const childDraft = draft({ title: "Child" });
+      const child = await h.adapter.create(scope, {
+        ...childDraft,
+        parentRef: { externalId: parent.externalId, externalKey: parent.externalKey },
+      });
+
+      expect(child.title).toBe("Child");
+      const reread = await h.adapter.findByMarker(scope, childDraft.syncId as string);
+      expect(reread?.externalId).toBe(child.externalId);
+      // Trackers that read parents back (Jira, Linear) report the parent's issue, never an epic.
+      if (reread?.parentRef) expect(reread.parentRef.externalId).toBe(parent.externalId);
+      const parentRead = await h.adapter.findByMarker(scope, parent.syncId as string);
+      expect(parentRead?.parentRef).toBeUndefined();
     });
 
     it("appends and lists comments when the tracker supports them", async () => {

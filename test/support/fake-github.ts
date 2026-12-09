@@ -12,6 +12,8 @@ export interface FakeGitHubOptions {
   pageSize?: number;
   /** No dependencies API (older GitHub Enterprise Server). */
   noDependencies?: boolean;
+  /** No sub-issues API. */
+  noSubIssues?: boolean;
 }
 
 interface StoredIssue {
@@ -29,6 +31,8 @@ interface StoredIssue {
   pullRequest: boolean;
   blockedBy: number[];
   deleted: boolean;
+  /** Number of the parent issue, for a sub-issue. */
+  parent?: number;
 }
 
 interface FakeProject {
@@ -69,6 +73,7 @@ export class FakeGitHub {
   readonly requests: FakeGitHubRequest[] = [];
   private readonly pageSize: number;
   private readonly noDependencies: boolean;
+  private readonly noSubIssues: boolean;
   private readonly issues = new Map<number, StoredIssue>();
   private readonly labels = new Set<string>();
   private readonly milestones: Array<{ number: number; title: string; state: string }> = [];
@@ -85,6 +90,12 @@ export class FakeGitHub {
     this.repo = options.repo ?? "acme/app";
     this.pageSize = options.pageSize ?? 100;
     this.noDependencies = options.noDependencies ?? false;
+    this.noSubIssues = options.noSubIssues ?? false;
+  }
+
+  /** Number of the issue's parent, for a sub-issue. */
+  parentOf(number: number): number | undefined {
+    return this.must(number).parent;
   }
 
   // ── test controls ──────────────────────────────────────────────────────────
@@ -298,6 +309,13 @@ export class FakeGitHub {
     if (sub === "" && method === "PATCH") {
       this.apply(issue, body, BOT);
       return json(200, this.toJson(issue));
+    }
+    if (sub === "/sub_issues" && method === "POST") {
+      if (this.noSubIssues) return notFound();
+      const child = this.byId(Number(body.sub_issue_id));
+      if (!child || child.id === issue.id) return json(422, { message: "Validation Failed" });
+      child.parent = issue.number;
+      return json(201, this.toJson(issue));
     }
     if (sub.startsWith("/dependencies/blocked_by")) {
       if (this.noDependencies) return notFound();

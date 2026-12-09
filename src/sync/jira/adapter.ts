@@ -137,7 +137,7 @@ export interface JiraIssue {
     labels?: string[];
     updated?: string;
     issuetype?: { name?: string; subtask?: boolean };
-    parent?: { key?: string };
+    parent?: { id?: string; key?: string };
     issuelinks?: JiraIssueLink[];
   };
   properties?: Record<string, unknown>;
@@ -206,7 +206,7 @@ export class JiraAdapter implements TrackerAdapter {
     update: true,
     statuses: "workflow",
     priority: "native",
-    subtasks: false,
+    subtasks: true,
     dependencies: true,
     comments: false,
   };
@@ -217,6 +217,8 @@ export class JiraAdapter implements TrackerAdapter {
   private priorityWritable = true;
   /** undefined: not looked up yet; null: this site has no Blocks link type. */
   private blocks?: BlocksLink | null;
+  /** Sub-task issue type name per project. */
+  private readonly subtaskTypes = new Map<string, string>();
   /** In POST /issueLink, the side the blocker goes on. Checked against a read-back once a run. */
   private postBlockerSide?: LinkSide;
   private directionVerified = false;
@@ -332,7 +334,13 @@ export class JiraAdapter implements TrackerAdapter {
     if (draft.priority) {
       fields.priority = { name: priorityToJira(draft.priority, this.target.priorityMap) };
     }
-    if (selector.epic) fields.parent = { key: selector.epic };
+    if (draft.parentRef) {
+      // A sub-task's parent is its task; it inherits the epic through it.
+      fields.issuetype = { name: await this.subtaskType(project) };
+      fields.parent = { key: draft.parentRef.externalKey ?? draft.parentRef.externalId };
+    } else if (selector.epic) {
+      fields.parent = { key: selector.epic };
+    }
     if (selector.component) fields.components = [{ name: selector.component }];
 
     const created = await this.withPriorityFallback(fields, (body) =>
@@ -589,7 +597,33 @@ export class JiraAdapter implements TrackerAdapter {
       // Jira search never returns archived issues; deleted ones simply disappear.
       archived: false,
       syncId: syncIdFrom(issue.properties?.[JIRA_SYNC_PROPERTY]),
+      // Only a sub-task's parent is a parent task; an epic is the tag's scope.
+      ...(fields.issuetype?.subtask && fields.parent?.id
+        ? { parentRef: { externalId: fields.parent.id, externalKey: fields.parent.key } }
+        : {}),
     };
+  }
+
+  /**
+   * The project's sub-task issue type: `options.subtaskIssueType`, else the first type Jira marks
+   * as a sub-task ("Subtask" in team-managed projects, "Sub-task" in company-managed ones).
+   */
+  private async subtaskType(project: string): Promise<string> {
+    const configured = this.target.options.subtaskIssueType;
+    if (typeof configured === "string" && configured) return configured;
+    if (this.subtaskTypes.has(project)) return this.subtaskTypes.get(project) as string;
+    const types = await this.client
+      .get<Array<{ name?: string; subtask?: boolean }>>(
+        `/rest/api/3/project/${encodeURIComponent(project)}/statuses`,
+      )
+      .catch((error: unknown) => {
+        // Unreadable statuses: fall back to the team-managed name. Rate limits still stop the run.
+        if (error instanceof JiraApiError) return [];
+        throw error;
+      });
+    const name = types.find((type) => type.subtask && type.name)?.name ?? "Subtask";
+    this.subtaskTypes.set(project, name);
+    return name;
   }
 
   /** Finds the Blocks link type once per adapter. */

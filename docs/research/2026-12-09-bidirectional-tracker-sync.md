@@ -281,6 +281,16 @@ This needs a per-task `updatedAt`. Add it as an optional field that the reposito
 - Phase 1: render them as a checklist in the body (push only).
 - Phase 3: map them to native children (Jira sub-task / `parent`, GitHub sub-issues, Linear children, GitLab tasks) when `capabilities.subtasks` is true.
 
+*Implementation note (tracker-sync 18, part 2):* when the adapter reports `capabilities.subtasks`, the engine syncs each subtask as its own binding keyed `"<taskId>.<subtaskId>"`. The subtask's sync id lives in its `metadata.syncId`. Subtask issues are created after every task, with `RemoteDraft.parentRef` naming the task's issue. A subtask whose task has no issue yet waits for a later run. Only title, description and status merge, because subtasks have no priority and their dependencies point at siblings. Pulled values are written into the parent's `subtasks` without touching its `updatedAt`. A remote child (`RemoteIssue.parentRef`) of a synced task's issue is imported as a new subtask of that task. Blockers that point at subtask issues are dropped on both sides. Adapters:
+- Jira creates a sub-task issue type, `options.subtaskIssueType` or the project's first `subtask: true` type, with `parent`. It reads `parent` back on sub-task issue types only, so epic membership is never taken for a parent.
+- Linear sets `parentId` and reads `parent`.
+- GitHub creates the issue, then calls `POST …/issues/{parent}/sub_issues`. A refusal leaves the issue standing on its own. A 404 or 410 switches the call off for the rest of the run. GitHub does not read parents back, so a sub-issue a person adds imports as a task.
+- GitLab stays at `subtasks: false`: its child "tasks" are a separate work item type that REST does not create.
+
+Known limits:
+- A Jira tag scoped to an epic (`parent = EPIC`) does not list sub-tasks, so remote edits to them are not pulled there. Pushes still work.
+- Moving a subtask to another parent after create is not synced.
+
 **Dependencies.** `blockedBy` maps to Jira "Blocks" links, GitHub `blocked_by`, Linear `blocks` relations, and GitLab `is_blocked_by` (falling back to `relates_to` + a body note).
 
 ### 4.7 Change detection and cadence

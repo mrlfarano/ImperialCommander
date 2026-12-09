@@ -22,6 +22,7 @@ interface StoredIssue {
   priority: number;
   stateId: string;
   projectId?: string;
+  parentId?: string;
   labelIds: string[];
   created: number;
   updated: number;
@@ -129,10 +130,17 @@ export class FakeLinear {
   }
 
   /** Someone creates an issue in the Linear UI. */
-  seed(fields: { title: string; labels?: string[]; stateId?: string; priority?: number }): string {
+  seed(fields: {
+    title: string;
+    labels?: string[];
+    stateId?: string;
+    priority?: number;
+    parentId?: string;
+  }): string {
     const issue = this.insert({
       id: `seed-${this.nextId++}`,
       title: fields.title,
+      parentId: fields.parentId,
       stateId: fields.stateId ?? "st-todo",
       priority: fields.priority ?? 0,
       labelIds: (fields.labels ?? []).map((name) => this.labelByName(name) ?? this.addLabel(name)),
@@ -369,6 +377,7 @@ export class FakeLinear {
       priority: input.priority ?? 0,
       stateId: input.stateId ?? "st-todo",
       projectId: input.projectId,
+      parentId: input.parentId,
       labelIds: input.labelIds ?? [],
     });
     if (this.failCreate === "lost") {
@@ -476,6 +485,9 @@ export class FakeLinear {
       trashed: issue.trashed ? true : null,
       state,
       team: { id: issue.teamId },
+      parent: issue.parentId
+        ? { id: issue.parentId, identifier: this.identifier(this.must(issue.parentId)) }
+        : null,
       attachments: { nodes: this.attachmentsOf(issue.id).map((url) => ({ url })) },
       inverseRelations: {
         nodes: this.relations
