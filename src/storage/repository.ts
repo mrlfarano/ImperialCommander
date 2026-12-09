@@ -14,6 +14,11 @@ export interface TaskRepository {
 
 export interface RepositoryTagOptions {
   tag?: string;
+  /**
+   * Set to false on `update` for bookkeeping writes (e.g. assigning a sync id) that are not
+   * user edits, so the task's `updatedAt` is left unchanged. Defaults to true.
+   */
+  touch?: boolean;
 }
 
 export interface CreateTagOptions {

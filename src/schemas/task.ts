@@ -34,6 +34,8 @@ export const TaskSchema = z.object({
   dependencies: z.array(TaskEntityIdSchema).default([]),
   subtasks: z.array(SubtaskSchema).default([]),
   complexity: TaskComplexitySchema.optional(),
+  /** Last local edit time (ISO 8601). Set by the repository; absent on tasks that predate it. */
+  updatedAt: z.string().datetime().optional(),
   metadata: z.record(z.unknown()).optional(),
 });
 

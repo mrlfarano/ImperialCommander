@@ -1,0 +1,151 @@
+import type { Task, TaskPriority, TaskStatus } from "../schemas/index.js";
+import type { SyncProviderName } from "./adapters.js";
+
+/**
+ * Provider-neutral model for two-way tracker sync. The SyncEngine owns all merge, conflict and
+ * identity logic; a TrackerAdapter only translates this model to and from one tracker's API.
+ * See docs/research/2026-12-09-bidirectional-tracker-sync.md (section 4.4).
+ */
+
+/** The fields that are compared, merged and stored in a binding's base snapshot. */
+export interface CanonicalFields {
+  title: string;
+  /** Free text the user wrote. Generated sections (details, test strategy) are not part of it. */
+  description: string;
+  status: TaskStatus;
+  /** The tracker's own status name, kept so pulls do not lose detail (e.g. "Ready for QA"). */
+  nativeStatus?: string;
+  /** null = the tracker has no priority for this issue. */
+  priority: TaskPriority | null;
+  /** Parent issue as a syncId. */
+  parent?: string;
+  /** Issues that block this one, as syncIds. Order is not significant. */
+  blockedBy: string[];
+}
+
+export const CANONICAL_FIELD_NAMES = [
+  "title",
+  "description",
+  "status",
+  "priority",
+  "parent",
+  "blockedBy",
+] as const satisfies ReadonlyArray<keyof CanonicalFields>;
+
+export type CanonicalFieldName = (typeof CANONICAL_FIELD_NAMES)[number];
+
+/** How to address an issue in the tracker. */
+export interface RemoteRef {
+  /** Stable internal id (Jira issue id, GitHub issue id, Linear uuid, GitLab iid). */
+  externalId: string;
+  /** Human key where the tracker has one (Jira "ICM-12", GitHub number). */
+  externalKey?: string;
+  url?: string;
+}
+
+export interface RemoteIssue extends CanonicalFields, RemoteRef {
+  url: string;
+  /** Tracker-reported last modification time, ISO 8601. */
+  updatedAt: string;
+  /** Opaque change token (etag or updated timestamp) used to skip unchanged issues. */
+  version: string;
+  /** Archived or deleted in the tracker. Pulls must surface these so they can be tombstoned. */
+  archived: boolean;
+  /** The ImpCom sync id found on the issue through the provider's marker, if any. */
+  syncId?: string;
+}
+
+/** What the engine asks an adapter to create. */
+export interface RemoteDraft extends CanonicalFields {
+  syncId: string;
+  /**
+   * The source task. Only push-only shims (hermes-kanban, t3-code) need it, because their legacy
+   * adapters render the whole task themselves.
+   */
+  source?: Task;
+}
+
+/** Where a tag lives in a tracker. Which keys apply depends on the provider. */
+export interface TagSelector {
+  label?: string;
+  epic?: string;
+  project?: string;
+  component?: string;
+  milestone?: string;
+  team?: string;
+  repo?: string;
+}
+
+/** A selector after the adapter validated it and cached what it needs (workflow, link types...). */
+export interface ResolvedScope {
+  provider: SyncProviderName;
+  selector: TagSelector;
+  /** Adapter-private data. The engine never reads it. */
+  data: Record<string, unknown>;
+}
+
+/** Pull position for one target and tag. Each provider uses the parts it supports. */
+export interface Cursor {
+  since?: string;
+  etag?: string;
+  nextPageToken?: string;
+}
+
+export interface RemoteComment {
+  id: string;
+  author?: string;
+  body: string;
+  createdAt: string;
+}
+
+export interface TrackerCapabilities {
+  /** Can the adapter list remote issues? False for push-only shims. */
+  pull: boolean;
+  /** Can the adapter modify an issue after creating it? */
+  update: boolean;
+  /** "workflow" = many statuses reached by transitions; "open-closed" = two states plus labels. */
+  statuses: "workflow" | "open-closed";
+  priority: "native" | "label" | "none";
+  subtasks: boolean;
+  dependencies: boolean;
+  comments: boolean;
+}
+
+export interface TrackerAdapter {
+  readonly provider: SyncProviderName;
+  readonly dryRun: boolean;
+  readonly capabilities: TrackerCapabilities;
+
+  /** Validate a tag's selector and cache whatever later calls need. Throws on a bad selector. */
+  resolveScope(selector: TagSelector): Promise<ResolvedScope>;
+
+  /** Issues in scope that changed since the cursor, archived ones included. */
+  listChanged(scope: ResolvedScope, cursor: Cursor): AsyncIterable<RemoteIssue>;
+
+  /** Look up an issue by its marker, so a retried create cannot make a duplicate. */
+  findByMarker(scope: ResolvedScope, syncId: string): Promise<RemoteIssue | undefined>;
+
+  create(scope: ResolvedScope, draft: RemoteDraft): Promise<RemoteIssue>;
+
+  /** Only the fields present in `patch` change. Status changes may take several transitions. */
+  update(ref: RemoteRef, patch: Partial<CanonicalFields>): Promise<RemoteIssue>;
+
+  /** Replace the issue's parent and blockers. Targets are refs, already resolved by the engine. */
+  setRelations?(
+    ref: RemoteRef,
+    relations: { parent?: RemoteRef | null; blockedBy: RemoteRef[] },
+  ): Promise<void>;
+
+  /** Close without deleting. Used when the local task is removed. */
+  close(ref: RemoteRef, reason: "done" | "cancelled"): Promise<RemoteIssue>;
+
+  listComments?(ref: RemoteRef, since?: string): Promise<RemoteComment[]>;
+  addComment?(ref: RemoteRef, markdown: string): Promise<void>;
+}
+
+export class UnsupportedOperationError extends Error {
+  constructor(provider: SyncProviderName, operation: string) {
+    super(`${provider} does not support ${operation}.`);
+    this.name = "UnsupportedOperationError";
+  }
+}
