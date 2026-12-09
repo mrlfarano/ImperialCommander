@@ -47,7 +47,11 @@ function setup(options: FakeJiraOptions = {}, targetOverrides: Record<string, un
     fetch: jira.fetch,
     scheduler: new RequestScheduler({ clock: { now: () => 0, sleep: async () => undefined } }),
   });
-  const adapter = new JiraAdapter({ client, target: makeTarget(targetOverrides) });
+  const adapter = new JiraAdapter({
+    client,
+    target: makeTarget(targetOverrides),
+    clock: { now: () => Date.now(), sleep: async () => undefined },
+  });
   return { jira, adapter };
 }
 

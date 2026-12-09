@@ -145,13 +145,14 @@ export class FakeJira {
   readonly site = "https://example.atlassian.net";
   readonly requests: FakeJiraRequest[] = [];
   private readonly issues = new Map<string, StoredIssue>();
+  private index?: { issues: Map<string, StoredIssue>; searchesLeft: number };
   private readonly projects: Set<string>;
   private readonly pageSize: number;
   private readonly overlap: boolean;
   private readonly timeZone: string;
   private readonly workflow: FakeWorkflow;
   private readonly priorityEditable: boolean;
-  private readonly createFailures: Array<"before" | "after"> = [];
+  private readonly createFailures: Array<"before" | "after" | "reject"> = [];
   private readonly linkTypes: FakeLinkType[];
   private readonly linkingDisabled: boolean;
   private readonly linkPostSource: "inwardIssue" | "outwardIssue";
@@ -213,6 +214,19 @@ export class FakeJira {
     return result;
   }
 
+  /**
+   * Make /search/jql lag behind writes, as Jira Cloud's index does: searches see the issues as
+   * they are now, without later creates or edits, for the next `searches` searches (default: until
+   * `thawIndex`). Reads by key stay current.
+   */
+  freezeIndex(searches = Number.POSITIVE_INFINITY): void {
+    this.index = { issues: structuredClone(this.issues), searchesLeft: searches };
+  }
+
+  thawIndex(): void {
+    this.index = undefined;
+  }
+
   /** Delete an issue outright. */
   remove(key: string): void {
     this.issues.delete(key);
@@ -254,8 +268,10 @@ export class FakeJira {
     }));
   }
 
-  /** Make the next create fail with a 500, either before or after the issue is stored. */
-  failNextCreate(mode: "before" | "after"): void {
+  /**
+   * Make the next create fail: a 500 before or after the issue is stored, or a 400 rejection.
+   */
+  failNextCreate(mode: "before" | "after" | "reject"): void {
     this.createFailures.push(mode);
   }
 
@@ -369,6 +385,9 @@ export class FakeJira {
 
     const failure = this.createFailures.shift();
     if (failure === "before") return json(500, { errorMessages: ["Internal server error"] });
+    if (failure === "reject") {
+      return json(400, { errors: { customfield_1: "Team is required." } });
+    }
 
     const number =
       Math.max(
@@ -506,7 +525,10 @@ export class FakeJira {
       op: m[2] ?? "",
       value: (m[3] ?? "").replace(/\\(.)/g, "$1"),
     }));
-    const matches = [...this.issues.values()].filter((issue) =>
+    const index = this.index;
+    if (index && index.searchesLeft-- <= 0) this.index = undefined;
+    const source = this.index?.issues ?? this.issues;
+    const matches = [...source.values()].filter((issue) =>
       filters.every(({ field, op, value }) => this.matches(issue, field, op, value)),
     );
     matches.sort(

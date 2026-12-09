@@ -293,6 +293,13 @@ This needs a per-task `updatedAt`. Add it as an optional field that the reposito
 - **Values.** Status maps through `statusMap`, then well-known names (Backlog, In Review, Won't Do…), then the status category. Priority maps through `priorityMap`, then well-known names. Descriptions go from ADF to Markdown with a small built-in converter (`src/sync/jira/adf.ts`) instead of a dependency.
 - **Not yet.** Push and dependencies are unsupported until tasks 11 and 12, so the adapter is not registered yet.
 
+*Implementation note (tracker-sync 14):* Jira's `/search/jql` is eventually consistent: a search can miss a new issue, or return an issue as it was before a write, for a few seconds. Reads by key are current. Three changes follow:
+- **Stale pulls are ignored.** `TrackerAdapter.isStaleVersion(seen, known)` lets the engine skip a listed issue whose version (Jira's `updated`) is older than the one the last sync recorded. Without it, a pull right after a push would see the old title, treat it as a remote edit, and undo the push. Remote edits that reach the index late are still caught, because the cursor looks back 2 minutes.
+- **Crash recovery waits for the index.** `findByMarker` takes `createdAfter`. When the unfinished create is less than 2 minutes old, the Jira adapter searches again after 1, 2, 4 and 8 s before saying the issue does not exist. Otherwise, a restart right after a crash would miss the issue and create a duplicate.
+- **Refused creates are not searched for.** A 4xx from the create (except 408, 409 and 429) becomes `RemoteRejectedError`, and the engine skips the marker search and its waits, because nothing was created.
+
+`reconcileIssues` would not help here: it needs the issue ids, which a crashed run never recorded, and it is capped at 50. The live suite (`test/live/jira.live.test.ts`, run with `npm run test:live` and the `IMPCOM_JIRA_LIVE_*` variables) checks the round trip, the settled no-op run, a pull of a Jira edit and transition, a local close through the workflow, and crash recovery against a real project.
+
 *Implementation note (tracker-sync 11):* the Jira adapter now pushes, and is a built-in in the registry (loaded lazily; a test override no longer erases it).
 - **Create.** One `POST /issue` carries the marker label, the tag's label, the epic as `parent`, the component, the ADF description (`marklassian`, pinned) and the mapped priority. So even a create that times out is findable by label. The `impcom.sync` property holds `{syncId}`; the tag and baseHash from the original sketch are left out, because the local state already has them.
 - **Status.** It moves by transitions toward the status name (`statusMap`, else Backlog / In Review / Won't Do…), else any status of the category. It can step through an intermediate category, up to 4 hops, and fills a required resolution. A workflow that offers no path raises `JiraTransitionError` for that task only.
@@ -397,12 +404,14 @@ Setup is idempotent. Re-running it later (`impcom sync setup --refresh`) finds n
 
 ## 7. Unresolved / to verify before building
 
-- **Jira:**
-  - The exact removal date of `/rest/api/3/search`. Atlassian's KB says "fully removed"; a third party says Aug 1, 2025. Use `/search/jql` regardless.
-  - Whether JQL `updated` is limited to minutes and evaluated in the user's time zone. The lookback plus dedupe works either way.
-  - Whether entity properties set with plain REST can be queried with JQL (the docs suggest not, hence the label lookup).
-  - Whether scoped API tokens work with Basic auth against the site URL. Community reports conflict; see [JRACLOUD-94545](https://jira.atlassian.com/browse/JRACLOUD-94545).
-  - Transition, issue-link direction and changelog-bulkfetch details are from model knowledge, not fetched docs. Check them in a sandbox.
+- **Jira** (checked 2026-12-09 against Atlassian's docs; `npm run test:live` confirms each point on a real site and writes a report):
+  - ~~Removal date of `/rest/api/3/search`.~~ **Settled:** it is gone and answers 410 with "migrate to /rest/api/3/search/jql" (CHANGE-2046). ImpCom only uses `/search/jql`.
+  - ~~JQL `updated` precision and time zone.~~ **Settled by the JQL docs:** dates are `yyyy-MM-dd HH:mm` (minutes) in the searching user's profile time zone, which the pull cursor already follows. The live suite checks that the minute floor matches and the next minute does not.
+  - ~~Entity properties in JQL.~~ **Settled:** only properties indexed by a Connect `jiraEntityProperties` or Forge `jira:entityProperty` module can be searched. A property set over plain REST cannot, so the marker label stays the lookup key and the property is a tie-breaker.
+  - ~~Scoped tokens on the site URL.~~ **Settled:** Atlassian's KB says scoped tokens must use `https://api.atlassian.com/ex/jira/{cloudId}`, and the site URL gives 401. Basic auth (email:token) works through the gateway. This matches the client's `auto` mode: gateway first, then the site URL for classic tokens.
+  - **New: search is eventually consistent.** `/search/jql` gives no read-after-write consistency ([search and reconcile](https://developer.atlassian.com/cloud/jira/platform/search-and-reconcile/)). See the tracker-sync 14 note in §4.7 for how ImpCom copes.
+  - Changelog bulkfetch (`POST /rest/api/3/changelog/bulkfetch`) is marked experimental. Setup uses `expand=changelog` on `/search/jql` instead. The live suite records whether bulkfetch answers.
+  - Transitions and Blocks-link direction are checked at run time (a direction read-back, workflow walking), and the live suite exercises both.
 - **GitHub:** general-availability status of the dependencies API (the docs page has no preview label), sub-issue limits, and fine-grained PAT support for user-owned Projects v2.
 - **Linear:** the full list of state `type` values, priority 3/4 labels, relation types, and whether non-http attachment URLs are accepted.
 - **GitLab:** the tier needed for `blocks` links and scoped labels.

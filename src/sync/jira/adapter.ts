@@ -1,14 +1,17 @@
 import { markdownToAdf } from "marklassian";
 import type { TaskStatus } from "../../schemas/status.js";
+import { type SchedulerClock, systemClock } from "../http/scheduler.js";
 import type { TrackerTarget } from "../targets.js";
 import {
   type CanonicalFieldName,
   type CanonicalFields,
   type Cursor,
+  type FindByMarkerOptions,
   type RemoteDraft,
   type RemoteIssue,
   RemoteNotFoundError,
   type RemoteRef,
+  RemoteRejectedError,
   type ResolvedScope,
   type TagSelector,
   type TrackerAdapter,
@@ -182,7 +185,17 @@ export interface JiraAdapterOptions {
   client: JiraClient;
   target: TrackerTarget;
   dryRun?: boolean;
+  /**
+   * Waits between marker searches while a create is recent. /search/jql is eventually
+   * consistent, so an issue created seconds ago may not be found yet. Default 1, 2, 4 and 8 s.
+   */
+  markerSettleMs?: readonly number[];
+  clock?: SchedulerClock;
 }
+
+/** How long after a write the search index may still miss it. */
+const INDEX_LAG_WINDOW_MS = 120_000;
+const MARKER_SETTLE_MS = [1_000, 2_000, 4_000, 8_000];
 
 export class JiraAdapter implements TrackerAdapter {
   readonly provider = "jira" as const;
@@ -207,10 +220,15 @@ export class JiraAdapter implements TrackerAdapter {
   private postBlockerSide?: LinkSide;
   private directionVerified = false;
 
+  private readonly markerSettleMs: readonly number[];
+  private readonly clock: SchedulerClock;
+
   constructor(options: JiraAdapterOptions) {
     this.client = options.client;
     this.target = options.target;
     this.dryRun = options.dryRun ?? false;
+    this.markerSettleMs = options.markerSettleMs ?? MARKER_SETTLE_MS;
+    this.clock = options.clock ?? systemClock;
   }
 
   async resolveScope(selector: TagSelector): Promise<ResolvedScope> {
@@ -253,7 +271,33 @@ export class JiraAdapter implements TrackerAdapter {
     }
   }
 
-  async findByMarker(_scope: ResolvedScope, syncId: string): Promise<RemoteIssue | undefined> {
+  async findByMarker(
+    _scope: ResolvedScope,
+    syncId: string,
+    options: FindByMarkerOptions = {},
+  ): Promise<RemoteIssue | undefined> {
+    // A create from moments ago may not be indexed yet. Saying "not found" then would make a
+    // duplicate, so wait for the index while the create is recent.
+    const age = options.createdAfter
+      ? this.clock.now() - Date.parse(options.createdAfter)
+      : Number.NaN;
+    const waits = age >= 0 && age < INDEX_LAG_WINDOW_MS ? this.markerSettleMs : [];
+    for (let attempt = 0; ; attempt++) {
+      const found = await this.searchMarker(syncId);
+      const wait = waits[attempt];
+      if (found || wait === undefined) return found;
+      await this.clock.sleep(wait);
+    }
+  }
+
+  /** Jira versions are `updated` timestamps, so an older one is a stale search result. */
+  isStaleVersion(seen: string, known: string): boolean {
+    const a = Date.parse(seen);
+    const b = Date.parse(known);
+    return Number.isFinite(a) && Number.isFinite(b) && a < b;
+  }
+
+  private async searchMarker(syncId: string): Promise<RemoteIssue | undefined> {
     // Searched site-wide, not just in scope: the issue may have been moved to another project.
     const jql = `labels = ${jqlString(jiraMarkerLabel(syncId))} ORDER BY created ASC`;
     let labelOnly: RemoteIssue | undefined;
@@ -292,7 +336,13 @@ export class JiraAdapter implements TrackerAdapter {
 
     const created = await this.withPriorityFallback(fields, (body) =>
       this.client.post<{ id: string; key: string }>("/rest/api/3/issue", { fields: body }),
-    );
+    ).catch((error: unknown) => {
+      // A 4xx means Jira refused the create, so there is nothing to look for afterwards.
+      if (error instanceof JiraApiError && isRejection(error.status)) {
+        throw new RemoteRejectedError(error.message, { cause: error });
+      }
+      throw error;
+    });
 
     // Best effort: the label already marks the issue, and findByMarker accepts it alone.
     await this.client
@@ -755,4 +805,9 @@ function syncIdFrom(property: unknown): string | undefined {
   if (typeof property !== "object" || property === null) return undefined;
   const syncId = (property as { syncId?: unknown }).syncId;
   return typeof syncId === "string" && syncId ? syncId : undefined;
+}
+
+/** Client errors that mean the request was refused, not that its outcome is unknown. */
+function isRejection(status: number): boolean {
+  return status >= 400 && status < 500 && status !== 408 && status !== 409 && status !== 429;
 }

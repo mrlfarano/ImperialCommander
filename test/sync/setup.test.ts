@@ -257,7 +257,11 @@ function fakeAdapter(
     scheduler: new RequestScheduler({ clock: { now: () => 0, sleep: async () => undefined } }),
   });
   if (!target) throw new Error("target");
-  return new JiraAdapter({ client, target });
+  return new JiraAdapter({
+    client,
+    target,
+    clock: { now: () => Date.now(), sleep: async () => undefined },
+  });
 }
 
 function richJira(options: FakeJiraOptions = {}): FakeJira {
