@@ -262,7 +262,13 @@ export function createProgram(): Command {
   program
     .command("init")
     .description("Scaffold Imperial Commander project configuration")
-    .option("--name <name>", "Project name")
+    .option("--name <name>", "Project name (defaults to the folder name)")
+    .option("--import-tag <tag>", "Import only this Task Master tag")
+    .option("--minimal", "Skip templates, project README, and .env.example")
+    .option(
+      "--from-task-master [path]",
+      "Import a Task Master store (default .taskmaster/tasks/tasks.json)",
+    )
     .option("--description <description>", "Project description")
     .option("--dry-run", "Print intended actions without writing files")
     .option("--store-tasks-in-vcs", "Track task files in version control")
@@ -275,6 +281,9 @@ export function createProgram(): Command {
         name?: string;
         description?: string;
         dryRun?: boolean;
+        fromTaskMaster?: boolean | string;
+        minimal?: boolean;
+        importTag?: string;
         storeTasksInVcs?: boolean;
         hermesKanban?: boolean;
         hermesKanbanBoard?: string;
@@ -284,6 +293,9 @@ export function createProgram(): Command {
           name: options.name,
           description: options.description,
           dryRun: options.dryRun,
+          fromTaskMaster: options.fromTaskMaster,
+          minimal: options.minimal,
+          importTag: options.importTag,
           storeTasksInVcs: options.storeTasksInVcs,
           hermesKanban: options.hermesKanban,
           hermesKanbanBoard: options.hermesKanbanBoard,
@@ -293,6 +305,11 @@ export function createProgram(): Command {
 
         if (!result.dryRun) {
           console.log(`Initialized ${result.projectRoot}`);
+          console.log(
+            options.fromTaskMaster
+              ? "Run impcom list-tags to see imported workstreams."
+              : 'Try: impcom add-task --no-ai --title "First task" --description "What needs to happen"',
+          );
         }
       },
     );
@@ -687,11 +704,16 @@ export function createProgram(): Command {
         priority?: "high" | "medium" | "low";
         prompt?: string;
         research?: boolean;
-        noAi?: boolean;
+        ai?: boolean;
       }) => {
         const globalOptions = collectGlobalOptions(program);
         console.log(
-          await addTaskCommand({ ...options, file: globalOptions.file, tag: globalOptions.tag }),
+          await addTaskCommand({
+            ...options,
+            noAi: options.ai === false,
+            file: globalOptions.file,
+            tag: globalOptions.tag,
+          }),
         );
       },
     );

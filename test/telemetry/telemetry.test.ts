@@ -36,8 +36,10 @@ describe("telemetry", () => {
     expect(formatUsageSummary(record)).toMatch(/30 tokens/);
   });
 
-  it("honors telemetry opt-out values", () => {
-    expect(isTelemetryEnabled(undefined)).toBe(true);
+  it("requires explicit telemetry opt-in", () => {
+    expect(isTelemetryEnabled(undefined)).toBe(false);
+    expect(isTelemetryEnabled(true)).toBe(true);
+    expect(isTelemetryEnabled("yes please")).toBe(false);
     expect(isTelemetryEnabled("false")).toBe(false);
     expect(isTelemetryEnabled("0")).toBe(false);
   });

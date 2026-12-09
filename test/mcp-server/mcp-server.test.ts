@@ -32,6 +32,8 @@ describe("mcp server", () => {
       mode: "custom",
       tools: ["list", "get-task"],
     });
+    expect(resolveToolSelection("bad-tool", available).tools).toEqual([]);
+    expect(resolveToolSelection(",,,", available).tools).toEqual([]);
     expect(resolveToolSelection("", available).tools).toEqual([...coreTools]);
   });
 
@@ -66,18 +68,27 @@ describe("mcp server", () => {
     );
   });
 
-  it("prefers env project root over args and session roots", () => {
+  it("rejects a caller override of the configured workspace", () => {
     const envRoot = join(tmpdir(), "imperial-root-env");
     const argsRoot = join(tmpdir(), "imperial-root-args");
     const sessionRoot = join(tmpdir(), "imperial-root-session");
 
-    expect(
+    expect(() =>
       resolveAgentProjectRoot({
         env: { IMPERIAL_PROJECT_ROOT: envRoot },
         args: { projectRoot: argsRoot },
         sessionRoot,
       }),
-    ).toBe(envRoot);
+    ).toThrow(/differs/);
+    expect(() => resolveAgentProjectRoot({ args: { projectRoot: argsRoot }, sessionRoot })).toThrow(
+      /differs/,
+    );
+  });
+
+  it("preserves percent signs in the configured workspace path", () => {
+    const root = join(tmpdir(), "100% complete", "literal%20space");
+    expect(resolveAgentProjectRoot({ sessionRoot: root, args: { projectRoot: root } })).toBe(root);
+    expect(resolveAgentProjectRoot({ env: { IMPERIAL_PROJECT_ROOT: root } })).toBe(root);
   });
 
   it("accepts encoded absolute paths with spaces", () => {

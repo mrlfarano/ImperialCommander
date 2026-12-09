@@ -37,6 +37,7 @@ export async function createAgentServer(
 
 export async function startAgentServer(config: AgentServerConfig = {}): Promise<void> {
   const startup = await createAgentServer(config);
+  for (const warning of startup.warnings) process.stderr.write(`${warning}\n`);
   const server = new McpServer({
     name: "imperial-commander",
     version: VERSION,
@@ -68,15 +69,18 @@ export async function startAgentServer(config: AgentServerConfig = {}): Promise<
           samplingClient: {
             supportsSampling: Boolean(server.server.getClientCapabilities()?.sampling),
             sampleText: async (prompt) => {
-              const response = await server.server.createMessage({
-                messages: [
-                  {
-                    role: "user",
-                    content: { type: "text", text: prompt },
-                  },
-                ],
-                maxTokens: 4096,
-              });
+              const response = await server.server.createMessage(
+                {
+                  messages: [
+                    {
+                      role: "user",
+                      content: { type: "text", text: prompt },
+                    },
+                  ],
+                  maxTokens: 4096,
+                },
+                { timeout: startup.timeoutSeconds * 1000 },
+              );
 
               return response.content.type === "text" ? response.content.text : "";
             },

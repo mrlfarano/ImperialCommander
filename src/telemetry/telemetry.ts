@@ -33,7 +33,7 @@ export function createTelemetryRecord(input: TelemetryRecordInput): TelemetryRec
 }
 
 export function isTelemetryEnabled(value: unknown): boolean {
-  return value !== false && value !== "false" && value !== "0";
+  return value === true || value === "true" || value === "1";
 }
 
 export function formatUsageSummary(

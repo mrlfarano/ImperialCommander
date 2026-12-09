@@ -36,18 +36,33 @@ impcom --help
 You can also try it without a global install:
 
 ```bash
-npx imperial-commander --help
+npx --package=imperial-commander impcom --help
 ```
 
 ## Quick Start
 
-Create a project workspace:
+In your project folder, create a plan and record the first task. This workflow runs locally without an API key.
 
 ```bash
-impcom init \
-  --name "My Project" \
-  --description "What this project does"
+impcom init --minimal
+impcom add-task --no-ai --title "Plan release" --description "Write the release checklist"
+impcom next
 ```
+
+The folder name becomes the project name. Minimal setup creates the configuration, runtime state, task directory and ignore entries. Use plain `impcom init` to include spec templates, project documentation and an example environment file. You can run it later to add those files.
+
+### Bring an existing Task Master plan
+
+```bash
+impcom init --minimal --from-task-master --dry-run
+impcom init --minimal --from-task-master
+impcom list-tags
+impcom --tag master next
+```
+
+The importer reads `.taskmaster/tasks/tasks.json`. Pass a path after `--from-task-master` for a legacy export. It accepts tagged stores, a top-level task array, or an object with a `tasks` array. It copies task and subtask IDs, dependencies, status and priority into a new Imperial Commander store. Extra task fields are retained under `metadata.taskMaster`. Valid numeric complexity scores with a subtask recommendation also populate native complexity.
+
+Import validates every selected tag before scaffolding. Use `--import-tag feature` to bring over a single workstream and `impcom --tag feature next` to work on it. Duplicate IDs, broken dependencies, unsupported statuses and cycles produce errors so you can correct a copy of the input. The source is preserved, and an existing destination store blocks import. MCP clients can pass `minimal: true` and `fromTaskMaster: true` to `bootstrap` for the standard source path.
 
 To feed the project into Hermes Kanban automatically, enable the integration at
 init time:
@@ -136,13 +151,8 @@ Scopes:
 
 ## Task analysis (priority + complexity)
 
-Every task-creating path assesses **priority** and **complexity** with the
-configured AI provider and stores both on the task:
-
-- `add-task` (manual or `--prompt`) and `parse-spec` require a provider. Pass an
-  explicit `--priority` to `add-task` to override the assessed priority.
-- Without a provider these commands fail with a clear error — run them under the
-  MCP host (which supplies host-session sampling) or configure a model first.
+- Manual entry with `add-task --no-ai` uses your priority (medium by default) and leaves complexity unset.
+- With an assessor, task creation records the assessed priority and complexity. An explicit priority overrides the assessment. The MCP host can supply sampling for prompt-based task generation.
 - `analyze-complexity` re-assesses active tasks and writes `complexity` back onto
   them (useful for backfilling older stores). The separate `complexity-report`
   command and `complexity-report*.json` file have been removed; use `impcom table`
@@ -226,6 +236,12 @@ impcom-mcp
 ```
 
 The MCP server exposes task commands as in-process tool wrappers with structured success/error envelopes. Tool loading supports lean, standard, all, and custom tool selections.
+
+Set `IMPERIAL_PROJECT_ROOT` to an existing absolute project directory when the MCP client launches the server from another folder. Otherwise the server uses `CLAUDE_PROJECT_DIR` or its launch directory. The server rejects a tool call that supplies a different `projectRoot`. This setting selects the workspace. The client still needs filesystem permissions appropriate for explicit input and output paths.
+
+`IMPERIAL_MCP_TOOLS=standard` includes `bootstrap` and `add-task`. A comma-separated list exposes only recognized tools and reports unknown names on stderr. `IMPERIAL_MCP_TIMEOUT` sets the timeout in seconds for each host sampling request (default 60, range 1–3600). Your client may also impose its own tool-call deadline.
+
+New project configs set `global.telemetryEnabled` to false. AI operations can still return local token and cost estimates. See the [upstream configuration review](docs/task-master-configuration-review.md) for the scope of the checks and remaining gaps.
 
 When the MCP host supports session sampling, AI-backed tools can use the host model instead of requiring separate provider credentials. That means Claude Code, Codex, or another capable MCP client can call `impcom-mcp` as a tool server and let commands such as `add-task --prompt`, `research`, `prd`, and `check-spec` use the active host session for inference.
 

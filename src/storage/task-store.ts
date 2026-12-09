@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { link, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import { type ProjectPathOptions, resolveProjectConfigDir } from "../config/paths.js";
@@ -172,13 +172,7 @@ function parseTaskStore(store: unknown): TaskStore {
   );
 }
 
-export function allocateNextTaskId(tasks: Task[]): number {
-  const numericIds = tasks
-    .map((task) => task.id)
-    .filter((id): id is number => typeof id === "number");
-
-  return numericIds.length === 0 ? 1 : Math.max(...numericIds) + 1;
-}
+export { nextTaskId as allocateNextTaskId } from "../tasks/ids.js";
 
 export function createTaskTagStore(
   tasks: Task[],
@@ -348,7 +342,16 @@ function normalizeTag(tag: string | null | undefined): string | undefined {
   return trimmed ? trimmed : undefined;
 }
 
-async function writeTaskStoreFile(storePath: string, store: TaskStore): Promise<void> {
+export async function createTaskStoreFile(storePath: string, store: TaskStore): Promise<void> {
+  validateTaskStore(store);
+  await writeTaskStoreFile(storePath, store, true);
+}
+
+async function writeTaskStoreFile(
+  storePath: string,
+  store: TaskStore,
+  exclusive = false,
+): Promise<void> {
   await mkdir(dirname(storePath), { recursive: true });
 
   const tempPath = join(
@@ -357,8 +360,13 @@ async function writeTaskStoreFile(storePath: string, store: TaskStore): Promise<
   );
   const contents = `${JSON.stringify(store, null, 2)}\n`;
 
-  await writeFile(tempPath, contents, "utf8");
-  await rename(tempPath, storePath);
+  try {
+    await writeFile(tempPath, contents, "utf8");
+    if (exclusive) await link(tempPath, storePath);
+    else await rename(tempPath, storePath);
+  } finally {
+    await rm(tempPath, { force: true });
+  }
 }
 
 function isNodeFileError(error: unknown, code: string): error is NodeJS.ErrnoException {

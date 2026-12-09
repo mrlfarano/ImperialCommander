@@ -73,7 +73,7 @@ export function resolveToolSelection(
   const requested = raw.split(",").map(normalizeToolName).filter(Boolean);
 
   if (requested.length === 0) {
-    return { mode: "all", tools: all, warnings: ["Empty custom tool list; loaded all tools."] };
+    return { mode: "custom", tools: [], warnings: ["Empty custom tool list. No tools loaded."] };
   }
 
   const selected = requested.filter((tool) => {
@@ -84,13 +84,7 @@ export function resolveToolSelection(
     return known;
   });
 
-  return selected.length > 0
-    ? { mode: "custom", tools: selected, warnings }
-    : {
-        mode: "all",
-        tools: all,
-        warnings: [...warnings, "No known custom tools; loaded all tools."],
-      };
+  return { mode: "custom", tools: [...new Set(selected)], warnings };
 }
 
 export function resolveTimeoutSeconds(value: string | number | undefined): number {
