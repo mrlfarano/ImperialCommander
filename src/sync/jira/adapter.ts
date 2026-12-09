@@ -2,6 +2,7 @@ import { markdownToAdf } from "marklassian";
 import type { TaskStatus } from "../../schemas/status.js";
 import type { TrackerTarget } from "../targets.js";
 import {
+  type CanonicalFieldName,
   type CanonicalFields,
   type Cursor,
   type RemoteDraft,
@@ -12,6 +13,7 @@ import {
   type TagSelector,
   type TrackerAdapter,
   type TrackerCapabilities,
+  type TrackerSnapshot,
 } from "../tracker.js";
 import { adfToMarkdown } from "./adf.js";
 import { JiraApiError, type JiraClient } from "./client.js";
@@ -138,10 +140,38 @@ export interface JiraIssue {
 }
 
 interface SearchPage {
-  issues?: JiraIssue[];
+  issues?: Array<JiraIssue & { changelog?: JiraChangelog }>;
   nextPageToken?: string;
   isLast?: boolean;
 }
+
+interface JiraChangelog {
+  histories?: Array<{
+    author?: { accountId?: string };
+    items?: Array<{ field?: string; fieldId?: string }>;
+  }>;
+}
+
+interface SearchOptions {
+  fields?: readonly string[];
+  /** Stop after this many issues. */
+  limit?: number;
+  expand?: string;
+}
+
+/** How many days of activity setup samples, and how many issues at most. */
+const ACTIVITY_DAYS = 30;
+const ACTIVITY_SAMPLE = 50;
+
+/** Jira changelog field names → canonical fields. */
+const CHANGELOG_FIELDS: Record<string, CanonicalFieldName> = {
+  summary: "title",
+  description: "description",
+  status: "status",
+  priority: "priority",
+  link: "blockedBy",
+  issuelinks: "blockedBy",
+};
 
 interface ScopeData extends Record<string, unknown> {
   jql: string;
@@ -332,6 +362,115 @@ export class JiraAdapter implements TrackerAdapter {
         await this.client.delete(`/rest/api/3/issueLink/${linkId}`);
       }
     });
+  }
+
+  /**
+   * A read-only look at the site for `sync setup`: projects, the default project's statuses and
+   * issue types, priorities, link types, open epics, labels, and who edited what lately.
+   */
+  async discover(): Promise<TrackerSnapshot> {
+    const me = await this.client.connect();
+    const projects = (
+      (
+        await this.client.get<{ values?: Array<{ key?: string; name?: string }> }>(
+          "/rest/api/3/project/search",
+          { query: { maxResults: 50 } },
+        )
+      ).values ?? []
+    )
+      .filter((p): p is { key: string; name?: string } => typeof p.key === "string")
+      .map((p) => ({ key: p.key, name: p.name ?? p.key }));
+    const project = this.target.project ?? projects[0]?.key;
+
+    const [statusesByType, priorities, linkTypes, labels] = await Promise.all([
+      project
+        ? this.client.get<
+            Array<{
+              name?: string;
+              subtask?: boolean;
+              statuses?: Array<{ name?: string; statusCategory?: { key?: string } }>;
+            }>
+          >(`/rest/api/3/project/${encodeURIComponent(project)}/statuses`)
+        : Promise.resolve([]),
+      this.client.get<{ values?: Array<{ name?: string }> }>("/rest/api/3/priority/search", {
+        query: { maxResults: 50 },
+      }),
+      this.client
+        .get<{ issueLinkTypes?: JiraLinkType[] }>("/rest/api/3/issueLinkType")
+        .catch(() => ({ issueLinkTypes: [] })),
+      this.client
+        .get<{ values?: string[] }>("/rest/api/3/label", { query: { maxResults: 1000 } })
+        .catch(() => ({ values: [] })),
+    ]);
+
+    const statuses = new Map<string, TrackerSnapshot["statuses"][number]>();
+    for (const type of statusesByType) {
+      for (const status of type.statuses ?? []) {
+        const category = status.statusCategory?.key;
+        if (!status.name || statuses.has(status.name.toLowerCase())) continue;
+        if (category === "new" || category === "indeterminate" || category === "done") {
+          statuses.set(status.name.toLowerCase(), { name: status.name, category });
+        }
+      }
+    }
+
+    const containers: TrackerSnapshot["containers"] = projects.map((p) => ({
+      kind: "project" as const,
+      key: p.key,
+      name: p.name,
+    }));
+    const activity: TrackerSnapshot["activity"] = { issues: 0, days: ACTIVITY_DAYS, edits: {} };
+    if (project) {
+      const inProject = `project = ${jqlString(project)}`;
+      for await (const epic of this.search(
+        `${inProject} AND issuetype = "Epic" AND statusCategory != "Done" ORDER BY updated DESC`,
+        { fields: ["summary"], limit: 50 },
+      )) {
+        containers.push({ kind: "epic", key: epic.key, name: epic.fields.summary ?? epic.key });
+      }
+      for await (const issue of this.search(
+        `${inProject} AND updated >= "-${ACTIVITY_DAYS}d" ORDER BY updated DESC`,
+        { fields: ["summary"], limit: ACTIVITY_SAMPLE, expand: "changelog" },
+      )) {
+        activity.issues += 1;
+        for (const history of (issue as { changelog?: JiraChangelog }).changelog?.histories ?? []) {
+          const who = history.author?.accountId === me.accountId ? "impcom" : "people";
+          for (const item of history.items ?? []) {
+            const field = CHANGELOG_FIELDS[(item.fieldId ?? item.field ?? "").toLowerCase()];
+            if (!field) continue;
+            const counts = activity.edits[field] ?? { people: 0, impcom: 0 };
+            counts[who] += 1;
+            activity.edits[field] = counts;
+          }
+        }
+      }
+    }
+
+    return {
+      provider: this.provider,
+      account: { id: me.accountId, name: me.displayName },
+      project,
+      projects,
+      statuses: [...statuses.values()],
+      issueTypes: [
+        ...new Set(
+          statusesByType
+            .filter((type) => !type.subtask && type.name)
+            .map((type) => type.name as string),
+        ),
+      ],
+      priorities: (priorities.values ?? [])
+        .map((p) => p.name)
+        .filter((name): name is string => Boolean(name)),
+      linkTypes: (linkTypes.issueLinkTypes ?? []).map((t) => ({
+        name: t.name ?? t.id,
+        inward: t.inward ?? "",
+        outward: t.outward ?? "",
+      })),
+      containers,
+      labels: labels.values ?? [],
+      activity,
+    };
   }
 
   /** Markdown goes to Jira as ADF and comes back through adfToMarkdown, not always identical. */
@@ -555,19 +694,25 @@ export class JiraAdapter implements TrackerAdapter {
     }
   }
 
-  private async *search(jql: string): AsyncIterable<JiraIssue> {
+  private async *search(jql: string, options: SearchOptions = {}): AsyncIterable<JiraIssue> {
     let nextPageToken: string | undefined;
+    let yielded = 0;
+    const limit = options.limit ?? Number.POSITIVE_INFINITY;
     do {
       const page = await this.client.get<SearchPage>("/rest/api/3/search/jql", {
         query: {
           jql,
-          fields: [...ISSUE_FIELDS],
+          fields: [...(options.fields ?? ISSUE_FIELDS)],
           properties: [JIRA_SYNC_PROPERTY],
-          maxResults: PAGE_SIZE,
+          maxResults: Math.min(PAGE_SIZE, limit - yielded),
           nextPageToken,
+          expand: options.expand,
         },
       });
-      for (const issue of page.issues ?? []) yield issue;
+      for (const issue of page.issues ?? []) {
+        yield issue;
+        if (++yielded >= limit) return;
+      }
       nextPageToken = page.isLast === true ? undefined : page.nextPageToken;
     } while (nextPageToken);
   }

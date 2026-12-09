@@ -34,6 +34,7 @@ import {
   removeSubtaskCommand,
   removeTaskCommand,
 } from "../commands/subtasks.js";
+import { syncSetupCommand } from "../commands/sync-setup.js";
 import { syncCommand } from "../commands/sync.js";
 import { tableCommand } from "../commands/table.js";
 import {
@@ -503,6 +504,21 @@ export const toolRegistry: Record<string, AgentToolDefinition> = {
       target: optionalString(args.target),
       allTags: booleanArg(args.allTags),
       direction: optionalString(args.direction) as never,
+    }),
+  ),
+  "sync-setup": tool("sync-setup", true, async (args) =>
+    syncSetupCommand(requiredString(args.provider, "provider"), {
+      name: optionalString(args.name),
+      site: optionalString(args.site),
+      repo: optionalString(args.repo),
+      team: optionalString(args.team),
+      project: optionalString(args.project),
+      tags: optionalString(args.tags),
+      refresh: booleanArg(args.refresh),
+      write: booleanArg(args.write),
+      json: booleanArg(args.json),
+      file: optionalString(args.file),
+      projectRoot: optionalString(args.projectRoot),
     }),
   ),
   "sync-status": tool("sync-status", false, async (args) =>

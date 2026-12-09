@@ -71,6 +71,29 @@ export interface RemoteDraft extends CanonicalFields {
   source?: Task;
 }
 
+/** A read-only picture of a tracker, for `sync setup` to propose a target from (design 4.11). */
+export interface TrackerSnapshot {
+  provider: SyncProviderName;
+  account?: { id: string; name?: string };
+  /** The project setup looked at closely (statuses, containers, activity). */
+  project?: string;
+  projects: Array<{ key: string; name: string }>;
+  statuses: Array<{ name: string; category: "new" | "indeterminate" | "done" }>;
+  issueTypes: string[];
+  /** Highest first. */
+  priorities: string[];
+  linkTypes: Array<{ name: string; inward: string; outward: string }>;
+  /** Things a tag could bind to: epics, milestones, projects. */
+  containers: Array<{ kind: "epic" | "milestone" | "project"; key: string; name: string }>;
+  labels: string[];
+  /** Recent edits by field: by people, and by this account (ImpCom's own writes). */
+  activity: {
+    issues: number;
+    days: number;
+    edits: Partial<Record<CanonicalFieldName, { people: number; impcom: number }>>;
+  };
+}
+
 /** Where a tag lives in a tracker. Which keys apply depends on the provider. */
 export interface TagSelector {
   label?: string;
@@ -152,6 +175,9 @@ export interface TrackerAdapter {
 
   /** Close without deleting. Used when the local task is removed. */
   close(ref: RemoteRef, reason: "done" | "cancelled"): Promise<RemoteIssue>;
+
+  /** Inspect the tracker without changing anything, for `sync setup`. */
+  discover?(): Promise<TrackerSnapshot>;
 
   /**
    * How a value reads back after this adapter writes it, for trackers that store text or status

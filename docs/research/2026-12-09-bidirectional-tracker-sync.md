@@ -358,6 +358,8 @@ The proposal is shown as a config diff plus a dry-run sync plan. It is saved onl
 
 Setup is idempotent. Re-running it later (`impcom sync setup --refresh`) finds new workflow statuses or renamed epics and proposes a diff without touching existing bindings.
 
+*Implementation note (tracker-sync 13):* the command is `impcom sync-setup <provider>` (hyphenated like `sync-status`), and the MCP tool is `sync-setup`. `TrackerAdapter.discover()` is optional; the Jira adapter reads `/project/search`, `/project/{key}/statuses`, `/priority/search`, `/issueLinkType`, `/label`, open epics by JQL, and the changelog of up to 50 issues updated in the last 30 days. A changelog entry counts as ImpCom's when its author is the sync account, otherwise as a person's. The proposer (`src/sync/setup/propose.ts`) is rules only and deterministic: name similarity (bigram Dice, or 0.85 when every tag word is in the name) against a 0.75 threshold, status-name rules checked against the Jira category, and rank order for priorities. Choices below the confidence bar are marked for review instead of being sent to the AI service. When setup runs through MCP, the calling agent is the one that reviews those items with the user, so the CLI needs no AI key. Existing tag selectors and `statusMap` entries are never replaced, so `--refresh` only adds. Setup never writes to the tracker; labels appear when the first `sync --write` creates issues.
+
 ### 4.12 Testing
 
 - **In-memory `FakeTrackerAdapter`**, plus one shared **contract test suite** that every adapter must pass. The suite covers create, update, the status round trip, marker lookup, pagination, and archived issues.
