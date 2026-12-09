@@ -285,6 +285,14 @@ This needs a per-task `updatedAt`. Add it as an optional field that the reposito
 | Linear | `issues(filter: { project: {...}, updatedAt: { gt: cursor } }, includeArchived: true)` |
 | GitLab | `GET /projects/:id/issues?labels=ic:master&updated_after=<cursor>&order_by=updated_at` with keyset pagination |
 
+*Implementation note (tracker-sync 10):* `src/sync/jira/adapter.ts` implements the pull side.
+- **Search.** It uses `GET /rest/api/3/search/jql` with `nextPageToken` paging, 100 issues per page, and asks for the `impcom.sync` property on each issue. The cursor goes back 2 minutes, is floored to the minute, and is written in the account's profile time zone, because JQL reads dates in that zone.
+- **Duplicates.** Within one listing, an issue is yielded once per (key, updated). Issues the lookback lists again across runs are left to the three-way merge, which treats them as unchanged. Filtering them out by timestamp would drop edits that reached Jira's index late.
+- **Selectors.** `label`, `epic` (as `parent =`), `project` (or the target's default project) and `component` are supported. `resolveScope` checks that the project and epic exist.
+- **Markers.** `findByMarker` searches the label `ic-<8 hex>` across the whole site, so it still finds an issue moved to another project. A full syncId in the property is preferred over a match on the label alone.
+- **Values.** Status maps through `statusMap`, then well-known names (Backlog, In Review, Won't Do…), then the status category. Priority maps through `priorityMap`, then well-known names. Descriptions go from ADF to Markdown with a small built-in converter (`src/sync/jira/adf.ts`) instead of a dependency.
+- **Not yet.** Push and dependencies are unsupported until tasks 11 and 12, so the adapter is not registered yet.
+
 - **Background:** generalize `auto-sync.ts` from Hermes-only to "push on local change" for every target with `autoSync: true`. It already debounces per (project, tag). Add an optional `impcom sync --watch --interval 5m` for polling pulls.
 - **Webhooks:** out of scope for a local CLI. Revisit only with a hosted relay.
 
