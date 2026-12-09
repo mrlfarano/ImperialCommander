@@ -4,7 +4,12 @@ import type { TaskRepository } from "../storage/repository.js";
 import { type SyncDirection, type SyncEngineResult, runSyncEngine } from "./engine.js";
 import { createTrackerAdapter } from "./registry.js";
 import { type SyncStatePathOptions, readSyncState, writeSyncState } from "./state.js";
-import { engineOptionsFor, parseTrackerTargets, resolveTargetCredentials } from "./targets.js";
+import {
+  type TrackerTarget,
+  engineOptionsFor,
+  parseTrackerTargets,
+  resolveTargetCredentials,
+} from "./targets.js";
 
 /**
  * Runs one configured tracker target for one tag: loads config, credentials, adapter and state,
@@ -20,6 +25,8 @@ export interface SyncTargetOptions extends SyncStatePathOptions {
   /** Overrides the target's configured direction (auto-sync uses "push"). */
   direction?: SyncDirection;
   env?: EnvResolverOptions;
+  /** Use this target instead of the saved one (setup previews an unsaved proposal). */
+  target?: TrackerTarget;
 }
 
 export class TargetConfigError extends Error {
@@ -30,6 +37,11 @@ export class TargetConfigError extends Error {
 }
 
 export async function syncTarget(options: SyncTargetOptions): Promise<SyncEngineResult> {
+  const target = options.target ?? (await loadTarget(options));
+  return runTarget(target, options);
+}
+
+async function loadTarget(options: SyncTargetOptions): Promise<TrackerTarget> {
   const config = await getConfig({
     projectRoot: options.projectRoot,
     forceReload: true,
@@ -45,6 +57,13 @@ export async function syncTarget(options: SyncTargetOptions): Promise<SyncEngine
         : `No tracker target named "${options.targetName}" in integrations.trackers.`,
     );
   }
+  return target;
+}
+
+async function runTarget(
+  target: TrackerTarget,
+  options: SyncTargetOptions,
+): Promise<SyncEngineResult> {
   if (!target.enabled) {
     throw new TargetConfigError(`Tracker target "${target.name}" is disabled.`);
   }

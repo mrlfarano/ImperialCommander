@@ -35,6 +35,7 @@ import {
   removeSubtaskCommand,
   removeTaskCommand,
 } from "../commands/subtasks.js";
+import { syncSetupCommand } from "../commands/sync-setup.js";
 import { syncCommand } from "../commands/sync.js";
 import { tableCommand, watchTaskTable } from "../commands/table.js";
 import {
@@ -463,6 +464,27 @@ export function createProgram(): Command {
           tag: globalOptions.tag,
         }),
       );
+    });
+
+  program
+    .command("sync-setup")
+    .description(
+      "Inspect a tracker read-only and propose a target: tag selectors, status map, ownership",
+    )
+    .argument("<provider>", "jira, github, linear, or gitlab")
+    .option("--name <name>", "Target name under integrations.trackers")
+    .option("--site <url>", "Jira site URL")
+    .option("--repo <owner/repo>", "GitHub repository")
+    .option("--team <key>", "Linear team key")
+    .option("--project <key>", "Default project (Jira key or GitLab path)")
+    .option("--tags <tags>", "Comma-separated tags to set up (default: all)")
+    .option("--refresh", "Only propose changes to an existing target")
+    .option("--write", "Save the proposed target")
+    .option("--project-root <path>", "Project root holding the config")
+    .option("--json", "Print JSON")
+    .action(async (provider: string, options: Parameters<typeof syncSetupCommand>[1]) => {
+      const globalOptions = collectGlobalOptions(program);
+      console.log(await syncSetupCommand(provider, { ...options, file: globalOptions.file }));
     });
 
   program

@@ -182,6 +182,10 @@ Sync is one-way: Imperial Commander stays the source of truth and does not poll 
 Tracker targets live under `integrations.trackers` in `.imperial-commander/config.json`. Each target names a provider (`jira`, `github`, `linear`, `gitlab`), maps ImpCom tags to a part of the tracker (a label, epic, project and so on), and gives env var *names* for credentials. Values never go in the config. **Jira works today**: title, description, status, priority and dependencies (as "Blocks" links) sync both ways. GitHub, Linear and GitLab adapters are still to come, and a target for one of them reports that clearly. Design: `docs/research/2026-12-09-bidirectional-tracker-sync.md`.
 
 ```bash
+impcom sync-setup jira --site https://acme.atlassian.net # inspect Jira read-only, propose a target
+impcom sync-setup jira --site https://acme.atlassian.net --write  # save the proposal
+impcom sync-setup jira --refresh                        # later: new statuses, new tags
+
 impcom --tag auth-v2 sync --target jira-main            # show the plan, change nothing
 impcom --tag auth-v2 sync --target jira-main --write    # apply it
 impcom sync --target jira-main --all-tags --write       # every tag the target maps
@@ -193,10 +197,11 @@ impcom --tag auth-v2 sync-link 12 10042 --target jira-main --key ICM-7   # adopt
 impcom --tag auth-v2 sync-unlink 12 --target jira-main   # stop syncing; neither side changes
 ```
 
+- `sync-setup` reads the tracker (projects, workflow statuses, priorities, link types, open epics, labels, and 30 days of edit history) and proposes the `integrations.trackers.<name>` block. It binds each tag to an epic or project whose name matches it, or else to a label; maps custom statuses such as "Ready for QA" → `review` with a confidence score; maps a non-standard priority scheme by rank; and makes `description` ImpCom-owned when nobody edits descriptions in the tracker. It prints the reason for each choice (⚠ marks the ones worth a look), a config diff and the first sync's dry-run plan. Nothing is saved without `--write`, and selectors you already set are never changed.
 - `sync-link` lets the issue's values win on the first sync by default; pass `--prefer local` to push the task's values instead.
 - `sync-resolve --take local` keeps ImpCom's value, and the next sync pushes it. `--take remote` writes the tracker's value to the task right away.
 - Jira specifics: set `site`, `project`, and `IMPCOM_JIRA_EMAIL` / `IMPCOM_JIRA_TOKEN` (or `auth.emailEnv` / `auth.tokenEnv`). Scoped API tokens go through Atlassian's API gateway automatically; `options.gateway: "site"` forces the site URL. `defaults.issueType` picks the issue type for new issues (default `Task`). Status changes follow your workflow's transitions: a status of the exact name if one exists (`statusMap` overrides the names), otherwise the closest status of the same category. Dependencies use the "Blocks" link type (`options.blocksLinkType` names another). Links people add in Jira show up as suggestions, because ImpCom owns dependencies by default (`fieldOwner: { "blockedBy": "newest" }` pulls them instead), and sync never removes a link to an issue it does not manage.
-- The same commands are MCP tools: `sync` (with `target`, `allTags`, `direction`), `sync-status`, `sync-resolve`, `sync-link` and `sync-unlink`.
+- The same commands are MCP tools: `sync` (with `target`, `allTags`, `direction`), `sync-setup`, `sync-status`, `sync-resolve`, `sync-link` and `sync-unlink`.
 
 ## Task analysis (priority + complexity)
 

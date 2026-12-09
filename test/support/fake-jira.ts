@@ -31,6 +31,17 @@ export interface FakeJiraIssueInput {
   /** ISO time. Defaults to the fake clock. */
   updated?: string;
   properties?: Record<string, unknown>;
+  issueType?: string;
+}
+
+/** Who made a change: a person in Jira, or the sync account (the adapter's own requests). */
+export const PERSON = "person-1";
+export const BOT = "acc-1";
+
+interface HistoryEntry {
+  author: { accountId: string };
+  created: string;
+  items: Array<{ field: string; fieldId?: string }>;
 }
 
 interface StoredIssue {
@@ -47,6 +58,7 @@ interface StoredIssue {
   issueType: string;
   updated: number;
   properties: Record<string, unknown>;
+  history: HistoryEntry[];
 }
 
 export interface FakeWorkflowTransition {
@@ -115,6 +127,11 @@ export interface FakeJiraOptions {
    * inconsistently, so tests run the adapter against both.
    */
   linkPostSource?: "inwardIssue" | "outwardIssue";
+  projectNames?: Record<string, string>;
+  /** Issue types per project, for setup. Default Task, Epic, Sub-task. */
+  issueTypes?: string[];
+  /** Highest first. */
+  priorities?: string[];
 }
 
 export interface FakeJiraRequest {
@@ -139,6 +156,9 @@ export class FakeJira {
   private readonly linkingDisabled: boolean;
   private readonly linkPostSource: "inwardIssue" | "outwardIssue";
   private readonly links: StoredLink[] = [];
+  private readonly projectNames: Record<string, string>;
+  private readonly issueTypes: string[];
+  private readonly priorities: string[];
   private nextLinkId = 50_000;
   private clock: number;
   private nextId = 10_000;
@@ -153,6 +173,9 @@ export class FakeJira {
     this.linkTypes = options.linkTypes ?? DEFAULT_LINK_TYPES;
     this.linkingDisabled = options.linkingDisabled ?? false;
     this.linkPostSource = options.linkPostSource ?? "inwardIssue";
+    this.projectNames = options.projectNames ?? {};
+    this.issueTypes = options.issueTypes ?? ["Task", "Epic", "Sub-task"];
+    this.priorities = options.priorities ?? ["Highest", "High", "Medium", "Low", "Lowest"];
     this.clock = Date.parse(options.startAt ?? "2026-12-09T09:00:00.000Z");
   }
 
@@ -170,17 +193,24 @@ export class FakeJira {
       labels: input.labels ?? existing?.labels ?? [],
       parent: input.parent ?? existing?.parent,
       component: input.component ?? existing?.component,
-      issueType: existing?.issueType ?? "Task",
+      issueType: input.issueType ?? existing?.issueType ?? "Task",
       updated: input.updated ? Date.parse(input.updated) : this.tick(),
       properties: input.properties ?? existing?.properties ?? {},
+      history: existing?.history ?? [],
     };
     this.issues.set(issue.key, issue);
     return this.toJson(issue);
   }
 
-  /** Edit fields as a person would in Jira. */
+  /** Edit fields as a person would in Jira. The edit goes into the issue's history. */
   edit(key: string, patch: Omit<FakeJiraIssueInput, "key">): JiraIssue {
-    return this.put({ key, ...patch, updated: undefined });
+    const result = this.put({ key, ...patch, updated: undefined });
+    const fields = Object.keys(patch).filter((field) =>
+      ["summary", "description", "status", "priority"].includes(field),
+    );
+    const issue = this.issues.get(key);
+    if (issue && fields.length > 0) this.record(issue, PERSON, fields);
+    return result;
   }
 
   /** Delete an issue outright. */
@@ -210,6 +240,8 @@ export class FakeJira {
       destination: destination.id,
     });
     source.updated = destination.updated = this.tick();
+    this.record(source, PERSON, ["Link"]);
+    this.record(destination, PERSON, ["Link"]);
   }
 
   /** The truth: every link as "source <outward> destination", by key. */
@@ -250,6 +282,11 @@ export class FakeJira {
     if (path === "/rest/api/3/myself") {
       return json(200, { accountId: "acc-1", displayName: "Sync Bot", timeZone: this.timeZone });
     }
+    if (path === "/rest/api/3/project/search" && method === "GET") {
+      return json(200, {
+        values: [...this.projects].map((key) => ({ key, name: this.projectNames[key] ?? key })),
+      });
+    }
     const project = /^\/rest\/api\/3\/project\/([^/]+)$/.exec(path);
     if (project && method === "GET") {
       const key = decodeURIComponent(project[1] ?? "");
@@ -258,6 +295,28 @@ export class FakeJira {
         : json(404, { errorMessages: [`No project could be found with key '${key}'.`] });
     }
     if (path === "/rest/api/3/search/jql" && method === "GET") return this.search(query);
+    const statuses = /^\/rest\/api\/3\/project\/([^/]+)\/statuses$/.exec(path);
+    if (statuses && method === "GET") {
+      if (!this.projects.has(decodeURIComponent(statuses[1] ?? ""))) {
+        return json(404, { errorMessages: ["No project could be found."] });
+      }
+      const all = Object.entries(this.workflow.statuses).map(([name, key]) => ({
+        name,
+        statusCategory: { key },
+      }));
+      return json(
+        200,
+        this.issueTypes.map((name) => ({ name, subtask: /sub-?task/i.test(name), statuses: all })),
+      );
+    }
+    if (path === "/rest/api/3/priority/search" && method === "GET") {
+      return json(200, { values: this.priorities.map((name) => ({ name })) });
+    }
+    if (path === "/rest/api/3/label" && method === "GET") {
+      return json(200, {
+        values: [...new Set([...this.issues.values()].flatMap((issue) => issue.labels))].sort(),
+      });
+    }
     if (path === "/rest/api/3/issueLinkType" && method === "GET") {
       return this.linkingDisabled
         ? json(404, { errorMessages: ["Issue linking is disabled."] })
@@ -332,6 +391,7 @@ export class FakeJira {
       issueType: fields.issuetype?.name ?? "Task",
       updated: this.tick(),
       properties: {},
+      history: [],
     };
     this.issues.set(issue.key, issue);
     if (failure === "after") return json(500, { errorMessages: ["Internal server error"] });
@@ -361,6 +421,8 @@ export class FakeJira {
       destination: destination.id,
     });
     source.updated = destination.updated = this.tick();
+    this.record(source, BOT, ["Link"]);
+    this.record(destination, BOT, ["Link"]);
     return new Response(null, { status: 201 });
   }
 
@@ -387,6 +449,11 @@ export class FakeJira {
     if ("description" in fields) issue.description = fields.description;
     if (fields.priority) issue.priority = fields.priority.name;
     issue.updated = this.tick();
+    this.record(
+      issue,
+      BOT,
+      ["summary", "description", "priority"].filter((field) => field in fields),
+    );
     return new Response(null, { status: 204 });
   }
 
@@ -427,13 +494,14 @@ export class FakeJira {
     }
     issue.status = { name: chosen.to, category: this.workflow.statuses[chosen.to] ?? "new" };
     issue.updated = this.tick();
+    this.record(issue, BOT, ["status"]);
     return new Response(null, { status: 204 });
   }
 
   private search(query: URLSearchParams): Response {
     const jql = query.get("jql") ?? "";
     const [where = "", order = ""] = jql.split(/ ORDER BY /i);
-    const filters = [...where.matchAll(/(\w+) (=|>=) "((?:[^"\\]|\\.)*)"/g)].map((m) => ({
+    const filters = [...where.matchAll(/(\w+) (=|>=|!=) "((?:[^"\\]|\\.)*)"/g)].map((m) => ({
       field: m[1] ?? "",
       op: m[2] ?? "",
       value: (m[3] ?? "").replace(/\\(.)/g, "$1"),
@@ -452,8 +520,12 @@ export class FakeJira {
     const end = start + size;
     const page = matches.slice(from, end);
     const isLast = end >= matches.length;
+    const withChangelog = (query.get("expand") ?? "").includes("changelog");
     return json(200, {
-      issues: page.map((issue) => this.toJson(issue)),
+      issues: page.map((issue) => ({
+        ...this.toJson(issue),
+        ...(withChangelog ? { changelog: { histories: structuredClone(issue.history) } } : {}),
+      })),
       ...(isLast ? { isLast: true } : { nextPageToken: String(end), isLast: false }),
     });
   }
@@ -468,9 +540,20 @@ export class FakeJira {
         return issue.parent === value;
       case "component":
         return issue.component === value;
-      case "updated":
+      case "issuetype":
+        return (issue.issueType === value) === (op === "=");
+      case "statusCategory": {
+        const category = { "To Do": "new", "In Progress": "indeterminate", Done: "done" }[value];
+        return (issue.status.category === category) === (op === "=");
+      }
+      case "updated": {
         // The fake reads JQL dates as UTC; tests that use another zone do not filter by date.
-        return op === ">=" && issue.updated >= Date.parse(`${value.replace(" ", "T")}:00Z`);
+        const relative = /^-(\d+)d$/.exec(value);
+        const since = relative
+          ? this.clock - Number(relative[1]) * 86_400_000
+          : Date.parse(`${value.replace(" ", "T")}:00Z`);
+        return op === ">=" && issue.updated >= since;
+      }
       default:
         throw new Error(`FakeJira does not understand JQL field ${field}`);
     }
@@ -478,6 +561,18 @@ export class FakeJira {
 
   private find(idOrKey: string): StoredIssue | undefined {
     return this.issues.get(idOrKey) ?? [...this.issues.values()].find((i) => i.id === idOrKey);
+  }
+
+  private record(issue: StoredIssue, accountId: string, fields: string[]): void {
+    if (fields.length === 0) return;
+    issue.history.push({
+      author: { accountId },
+      created: jiraTime(this.clock),
+      items: fields.map((field) => ({
+        field,
+        ...(field === "Link" ? { fieldId: "issuelinks" } : {}),
+      })),
+    });
   }
 
   private tick(): number {
