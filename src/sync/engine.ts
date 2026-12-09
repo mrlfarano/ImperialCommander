@@ -16,6 +16,7 @@ import {
   type ResolvedScope,
   type TagSelector,
   type TrackerAdapter,
+  UnsupportedOperationError,
 } from "./tracker.js";
 
 /**
@@ -25,7 +26,8 @@ import {
  * 1. Load the tag's tasks and give each a syncId.
  * 2. Pull issues changed since the cursor.
  * 3. Per task: create (with a recorded intent, so a crash cannot duplicate), or three-way merge.
- * 4. Local deletions: close the remote issue and tombstone the binding.
+ * 4. Local deletions: close the remote issue and tombstone the binding. A task that moved to
+ *    another tag keeps its issue: that tag's run re-scopes it (or this one detaches it).
  * 5. Remote-only issues: import them as tasks.
  * 6. Relations (blockers) once every task has a remote ref.
  * 7. Advance the cursor only if nothing failed, so no remote change is skipped.
@@ -48,6 +50,11 @@ export interface SyncEngineOptions {
   onRemoteDelete?: "cancel" | "detach";
   /** Close the issue when its task is deleted locally. Default true. */
   closeOnLocalDelete?: boolean;
+  /**
+   * Where another tag lives in this target, or undefined when the target does not sync it. Lets a
+   * task that moved between tags take its issue along instead of getting a second one.
+   */
+  selectorForTag?: (tag: string) => TagSelector | undefined;
   direction?: SyncDirection;
   /** Plan only: no tracker writes, no task writes, no state writes. */
   dryRun?: boolean;
@@ -372,6 +379,17 @@ class EngineRun {
     binding: Binding | undefined,
   ): Promise<void> {
     if (this.direction === "pull") return;
+    const moved = binding ? undefined : this.bindingInOtherTag(syncId);
+    if (moved && this.dryRun) {
+      this.record(
+        "moved",
+        task,
+        moved.externalKey ?? moved.externalId,
+        undefined,
+        `from tag ${moved.tag}`,
+      );
+      return;
+    }
     if (this.dryRun) {
       this.record(
         "create",
@@ -380,6 +398,12 @@ class EngineRun {
         undefined,
         binding ? "retry of an unfinished create" : undefined,
       );
+      return;
+    }
+
+    // Moved here from another tag: take its issue along, even if this tag's pull listed it too.
+    if (moved) {
+      await this.adoptMoved(task, syncId, moved);
       return;
     }
 
@@ -463,6 +487,54 @@ class EngineRun {
     }
   }
 
+  /**
+   * The task moved here from another tag this target syncs: move its issue into this tag's scope
+   * and carry the binding over, so no second issue is created.
+   */
+  private async adoptMoved(task: Task, syncId: string, moved: Binding): Promise<void> {
+    const key = moved.externalKey ?? moved.externalId;
+    const fromSelector = this.o.selectorForTag?.(moved.tag);
+    let issue: RemoteIssue | undefined;
+    let detail = `from tag ${moved.tag}`;
+    if (this.o.adapter.moveScope && fromSelector) {
+      try {
+        const from = await this.o.adapter.resolveScope(fromSelector);
+        issue = await this.o.adapter.moveScope(moved, from, this.scope);
+      } catch (error) {
+        if (!(error instanceof UnsupportedOperationError)) throw error;
+        detail += `; ${error.message.replace(/\.$/, "")}, so the issue keeps its old scope`;
+      }
+    } else {
+      detail += "; the issue keeps its old scope";
+    }
+    this.state = {
+      ...this.state,
+      bindings: this.state.bindings.filter((candidate) => candidate !== moved),
+    };
+    this.save({
+      ...moved,
+      tag: this.o.tag,
+      taskId: String(task.id),
+      syncId,
+      remoteVersion: issue?.version ?? moved.remoteVersion,
+      lastSyncedAt: this.now(),
+    });
+    await this.persist();
+    this.record("moved", task, key, undefined, detail);
+    await this.syncTask(task);
+  }
+
+  /** An active binding of this target for the same task, under another tag. */
+  private bindingInOtherTag(syncId: string): Binding | undefined {
+    return this.state.bindings.find(
+      (candidate) =>
+        candidate.target === this.o.target &&
+        candidate.tag !== this.o.tag &&
+        candidate.syncId === syncId &&
+        candidate.state === "active",
+    );
+  }
+
   private async remoteGone(task: Task | undefined, binding: Binding): Promise<void> {
     if (
       task &&
@@ -506,17 +578,30 @@ class EngineRun {
     );
     if (orphans.length === 0) return;
 
-    const movedSyncIds = await this.syncIdsInOtherTags();
+    const movedTo = await this.tagsOfOtherTasks();
     for (const binding of orphans) {
       const key = binding.externalKey ?? binding.externalId;
-      if (binding.syncId && movedSyncIds.has(binding.syncId)) {
-        // Re-scoping a moved task's issue is tracker-sync 18. Leave it alone for now.
+      const newTag = binding.syncId ? movedTo.get(binding.syncId) : undefined;
+      if (newTag !== undefined) {
+        if (!this.o.selectorForTag || this.o.selectorForTag(newTag)) {
+          // The new tag's run takes the issue along (adoptMoved). Nothing to do here.
+          this.record(
+            "moved",
+            undefined,
+            key,
+            undefined,
+            `task ${binding.taskId} moved to tag ${newTag}; it is re-scoped when that tag syncs`,
+          );
+          continue;
+        }
+        // This target does not sync the new tag: let go of the issue, leave it as it is.
+        this.save({ ...binding, state: "tombstoned", tombstonedAt: this.now() });
         this.record(
-          "moved",
+          "tombstone",
           undefined,
           key,
           undefined,
-          `task ${binding.taskId} moved to another tag`,
+          `task ${binding.taskId} moved to tag ${newTag}, which ${this.o.target} does not sync`,
         );
         continue;
       }
@@ -538,13 +623,14 @@ class EngineRun {
     }
   }
 
-  private async syncIdsInOtherTags(): Promise<Set<string>> {
-    const found = new Set<string>();
+  /** Sync ids of tasks in other tags, with the tag each is in now. */
+  private async tagsOfOtherTasks(): Promise<Map<string, string>> {
+    const found = new Map<string, string>();
     for (const tag of await this.o.repository.listTags()) {
       if (tag === this.o.tag) continue;
       for (const task of await this.o.repository.findAll({ tag })) {
         const syncId = getSyncId(task);
-        if (syncId) found.add(syncId);
+        if (syncId) found.set(syncId, tag);
       }
     }
     return found;

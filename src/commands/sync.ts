@@ -7,7 +7,7 @@ import {
   runExternalSync,
 } from "../sync/sync.js";
 import type { TaskCommandOptions } from "./tasks.js";
-import { targetSyncCommand } from "./tracker-sync.js";
+import { targetSyncCommand, watchTargetSync } from "./tracker-sync.js";
 
 export interface SyncCommandOptions extends TaskCommandOptions {
   provider?: SyncProviderName;
@@ -31,9 +31,36 @@ export interface SyncCommandOptions extends TaskCommandOptions {
   /** With --target: every tag the target maps (or every tag, when it maps "*"). */
   allTags?: boolean;
   direction?: SyncDirection;
+  /** With --target: sync again every --interval until stopped. */
+  watch?: boolean;
+  /** Polling interval for --watch, e.g. "5m". Default 5m, at least 30s. */
+  interval?: string;
+  /** Where --watch prints each round. Default console.log. */
+  onRound?: (report: string) => void;
+  /** Stops --watch. The CLI aborts it on Ctrl-C. */
+  signal?: AbortSignal;
 }
 
 export async function syncCommand(options: SyncCommandOptions = {}): Promise<string> {
+  if (options.watch) {
+    if (!options.target) throw new Error("--watch needs --target.");
+    const rounds = await watchTargetSync({
+      target: options.target,
+      tag: options.tag,
+      allTags: options.allTags,
+      direction: options.direction,
+      dryRun: options.dryRun,
+      write: options.write,
+      json: options.json,
+      file: options.file,
+      projectRoot: options.projectRoot,
+      interval: options.interval,
+      signal: options.signal,
+      onRound: options.onRound ?? ((report) => console.log(report)),
+    });
+    return `Stopped watching ${options.target} after ${rounds} round(s).`;
+  }
+  if (options.interval) throw new Error("--interval needs --watch.");
   if (options.target) {
     return targetSyncCommand({
       target: options.target,

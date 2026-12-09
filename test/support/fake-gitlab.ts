@@ -390,6 +390,7 @@ export class FakeGitLab {
   private apply(issue: StoredIssue, patch: Body, user: string): void {
     if (patch.title !== undefined) issue.title = patch.title;
     if (patch.description !== undefined) issue.description = patch.description;
+    if (patch.milestone_id !== undefined) issue.milestone = patch.milestone_id || undefined;
     const split = (value: unknown) =>
       String(value ?? "")
         .split(",")

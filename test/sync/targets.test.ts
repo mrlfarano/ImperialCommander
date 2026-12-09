@@ -111,7 +111,8 @@ describe("tracker targets", () => {
         t: { ...jira, fieldOwner: { status: "remote" }, direction: "push" },
       }).targets[0] as TrackerTarget;
 
-      expect(engineOptionsFor(t, "auth-v2")).toEqual({
+      const { selectorForTag, ...options } = engineOptionsFor(t, "auth-v2");
+      expect(options).toEqual({
         target: "t",
         tag: "auth-v2",
         selector: { epic: "ICM-120" },
@@ -121,6 +122,9 @@ describe("tracker targets", () => {
         closeOnLocalDelete: true,
         direction: "push",
       });
+      // Other tags' selectors, for tag moves.
+      expect(selectorForTag?.("auth-v2")).toEqual({ epic: "ICM-120" });
+      expect(selectorForTag?.("nowhere")).toBeUndefined();
     });
   });
 

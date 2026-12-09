@@ -15,6 +15,7 @@ import {
   type TrackerAdapter,
   type TrackerCapabilities,
   type TrackerSnapshot,
+  UnsupportedOperationError,
 } from "../tracker.js";
 import { LinearApiError, type LinearClient } from "./client.js";
 import {
@@ -352,6 +353,33 @@ export class LinearAdapter implements TrackerAdapter {
     return this.update(ref, { status: reason });
   }
 
+  /** A tag move: swap the tag label and the project. Moving between teams is not done here. */
+  async moveScope(ref: RemoteRef, from: ResolvedScope, to: ResolvedScope): Promise<RemoteIssue> {
+    const source = from.data as unknown as ScopeData;
+    const dest = to.data as unknown as ScopeData;
+    if (source.teamId !== dest.teamId) {
+      throw new UnsupportedOperationError(this.provider, "moving issues between teams");
+    }
+    const current = await this.issue(ref.externalId);
+    if (!current || current.trashed) {
+      throw new RemoteNotFoundError(this.provider, ref.externalKey ?? ref.externalId);
+    }
+    const input: Record<string, unknown> = {};
+    const fromLabel = from.selector.label;
+    const toLabel = to.selector.label;
+    if (fromLabel?.toLowerCase() !== toLabel?.toLowerCase()) {
+      const removed = fromLabel ? await this.labelId(fromLabel, dest.teamId, false) : undefined;
+      if (removed) input.removedLabelIds = [removed];
+      if (toLabel) input.addedLabelIds = [await this.labelId(toLabel, dest.teamId)];
+    }
+    if (source.projectId !== dest.projectId) input.projectId = dest.projectId ?? null;
+    if (Object.keys(input).length === 0) return this.toRemote(current);
+    const data = await this.client.request<{
+      issueUpdate: { success: boolean; issue?: LinearIssue | null };
+    }>(UPDATE_ISSUE, { id: current.id, input });
+    return this.toRemote(data.issueUpdate.issue ?? current);
+  }
+
   async setRelations(
     ref: RemoteRef,
     relations: { blockedBy: RemoteRef[]; isManaged?: (ref: RemoteRef) => boolean },
@@ -532,7 +560,9 @@ export class LinearAdapter implements TrackerAdapter {
   }
 
   /** A label for the tag: the team's own, else a workspace label, else a new team label. */
-  private async labelId(name: string, teamId: string): Promise<string> {
+  private async labelId(name: string, teamId: string): Promise<string>;
+  private async labelId(name: string, teamId: string, create: false): Promise<string | undefined>;
+  private async labelId(name: string, teamId: string, create = true): Promise<string | undefined> {
     const key = `${teamId}:${name.toLowerCase()}`;
     const cached = this.labelIds.get(key);
     if (cached) return cached;
@@ -543,6 +573,7 @@ export class LinearAdapter implements TrackerAdapter {
       data.issueLabels.nodes.find((label) => label.team?.id === teamId) ??
       data.issueLabels.nodes.find((label) => !label.team);
     let id = found?.id;
+    if (!id && !create) return undefined;
     if (!id) {
       const created = await this.client.request<{
         issueLabelCreate: { issueLabel?: { id: string } | null };
