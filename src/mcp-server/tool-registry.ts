@@ -1,5 +1,6 @@
 import { addTaskCommand } from "../commands/add-task.js";
 import { authCommand } from "../commands/auth.js";
+import { autonomyInstallCommand, autonomyShowCommand } from "../commands/autonomy.js";
 import { autopilotCommand } from "../commands/autopilot.js";
 import { boardCommand } from "../commands/board.js";
 import { briefsCommand } from "../commands/briefs.js";
@@ -519,6 +520,18 @@ export const toolRegistry: Record<string, AgentToolDefinition> = {
       json: booleanArg(args.json),
       file: optionalString(args.file),
       projectRoot: optionalString(args.projectRoot),
+    }),
+  ),
+  "autonomy-show": tool("autonomy-show", false, async (args) =>
+    autonomyShowCommand({
+      projectRoot: optionalString(args.projectRoot),
+      json: booleanArg(args.json),
+    }),
+  ),
+  "autonomy-install": tool("autonomy-install", true, async (args) =>
+    autonomyInstallCommand({
+      projectRoot: optionalString(args.projectRoot),
+      dryRun: booleanArg(args.dryRun),
     }),
   ),
   "sync-status": tool("sync-status", false, async (args) =>

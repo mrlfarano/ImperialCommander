@@ -69,6 +69,18 @@ Agents ask because nothing tells them the action is pre-approved. The fix is a p
 
 `impcom autonomy install` writes a short generated section into `AGENTS.md` and `CLAUDE.md` ("Standing authorization: for tasks dispatched by `impcom run`, branch, commit, push, open a PR, and do not ask to continue…"). Claude Code, Codex and T3 threads load those files on their own, so the permission reaches every executor without anyone repeating it.
 
+*Implementation note (autonomy 2):*
+- `src/autonomy/policy.ts` validates the policy with zod. Every field has a default, and unknown keys are rejected.
+- The defaults are conservative:
+  - `enabled: false`, with no tags and `maxParallel: 1`;
+  - `merge: "after-review"`;
+  - `release: "ask"`, where the only other value is `"never"`, so publishing can never be automatic.
+- The config schema keeps `autonomy` as `unknown`, as it does `integrations.trackers`. An invalid policy is reported, as `path: message`, and treated as disabled. It never resets the rest of the config.
+- The branch template accepts only `{tag}`, `{id}` and `{slug}`, and must contain `{id}`. `slugify` cuts at a whole word within 40 characters.
+- `impcom autonomy install` writes the section between `<!-- impcom:autonomy:start/end -->` markers in AGENTS.md and CLAUDE.md. It creates missing files and replaces an existing section in place. It skips a CLAUDE.md that imports `@AGENTS.md`, and refuses to write from an invalid policy.
+- `impcom autonomy show` prints the effective policy.
+- Both commands are also MCP tools: `autonomy-show` and `autonomy-install`.
+
 ## 4. Executor contract
 
 The dispatch prompt is generated from the task (title, details, test strategy, design doc references) plus these fixed rules:
