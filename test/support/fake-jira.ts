@@ -622,8 +622,10 @@ export class FakeJira {
         priority: issue.priority === null ? null : { name: issue.priority },
         labels: [...issue.labels],
         updated: jiraTime(issue.updated),
-        issuetype: { name: issue.issueType, subtask: false },
-        ...(issue.parent ? { parent: { key: issue.parent } } : {}),
+        issuetype: { name: issue.issueType, subtask: /sub-?task/i.test(issue.issueType) },
+        ...(issue.parent
+          ? { parent: { key: issue.parent, id: this.issues.get(issue.parent)?.id } }
+          : {}),
         issuelinks: this.linksOf(issue),
       },
       properties: structuredClone(issue.properties),

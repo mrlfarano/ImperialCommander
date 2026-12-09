@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { Task, TaskPriority } from "../schemas/index.js";
+import type { Subtask, Task, TaskPriority } from "../schemas/index.js";
 import type { TaskRepository } from "../storage/repository.js";
 import { hashFields, taskToCanonical } from "./fields.js";
 import { RateLimitError } from "./http/scheduler.js";
@@ -29,6 +29,7 @@ import {
  * 4. Local deletions: close the remote issue and tombstone the binding. A task that moved to
  *    another tag keeps its issue: that tag's run re-scopes it (or this one detaches it).
  * 5. Remote-only issues: import them as tasks.
+ * 3b. Subtasks, when the tracker has native children: each is its own issue under its task's.
  * 6. Relations (blockers) once every task has a remote ref.
  * 7. Advance the cursor only if nothing failed, so no remote change is skipped.
  */
@@ -112,6 +113,9 @@ class EngineRun {
   private readonly syncIdByTaskId = new Map<string, string>();
   private readonly taskBySyncId = new Map<string, Task>();
   private readonly remoteById = new Map<string, RemoteIssue>();
+  /** ImpCom subtasks synced as native child issues, as task-shaped items keyed "taskId.subId". */
+  private subtaskItems: Task[] = [];
+  private readonly subtaskOf = new Map<string, { parent: Task; subtaskId: Subtask["id"] }>();
   /** Blockers each issue should have, as syncIds. Written in the relations pass. */
   private readonly relationPushes = new Map<string, string[]>();
   private scope!: ResolvedScope;
@@ -140,6 +144,11 @@ class EngineRun {
     for (const task of this.tasks) {
       if (this.halted) break;
       await this.guard(String(task.id), () => this.syncTask(task));
+    }
+    // After every task, so each subtask's parent issue exists.
+    for (const item of this.subtaskItems) {
+      if (this.halted) break;
+      await this.guard(String(item.id), () => this.syncTask(item));
     }
     await this.guard(undefined, () => this.handleLocalDeletions());
     if (this.direction !== "push") {
@@ -185,9 +194,95 @@ class EngineRun {
       this.syncIdByTaskId.set(String(task.id), syncId);
       this.taskBySyncId.set(syncId, withId);
     }
+    if (this.o.adapter.capabilities.subtasks) await this.loadSubtasks();
+  }
+
+  /** Gives each subtask a sync id (in its metadata) and an item the per-task code can sync. */
+  private async loadSubtasks(): Promise<void> {
+    for (const task of this.tasks) {
+      if (task.subtasks.length === 0) continue;
+      let assigned = false;
+      const subtasks = task.subtasks.map((subtask) => {
+        const key = subtaskKey(task.id, subtask.id);
+        const existing = subtask.metadata?.syncId;
+        if (typeof existing === "string" && existing) return subtask;
+        assigned = true;
+        const syncId = this.bindingByTaskId(key)?.syncId ?? this.newSyncId();
+        return { ...subtask, metadata: { ...subtask.metadata, syncId } };
+      });
+      if (assigned && !this.dryRun) {
+        await this.o.repository.update(
+          task.id,
+          { subtasks },
+          { tag: this.o.tag, touch: false, source: "sync" },
+        );
+      }
+      for (const subtask of subtasks) {
+        const key = subtaskKey(task.id, subtask.id);
+        const syncId = subtask.metadata?.syncId as string;
+        const item: Task = {
+          id: key,
+          title: subtask.title,
+          description: subtask.description,
+          details: subtask.details,
+          testStrategy: "",
+          status: subtask.status,
+          priority: task.priority,
+          dependencies: [],
+          subtasks: [],
+          updatedAt: task.updatedAt,
+          metadata: subtask.metadata,
+        };
+        this.subtaskItems.push(item);
+        this.subtaskOf.set(key, { parent: task, subtaskId: subtask.id });
+        this.syncIdByTaskId.set(key, syncId);
+        this.taskBySyncId.set(syncId, item);
+      }
+    }
+  }
+
+  private isSubtask(task: Task): boolean {
+    return this.subtaskOf.has(String(task.id));
+  }
+
+  /**
+   * Writes pulled values to a task, or to the subtask inside its parent. Subtask writes leave the
+   * parent's updatedAt alone: they are not edits of the parent.
+   */
+  private async writeLocal(task: Task, patch: Partial<Task>, updatedAt?: string): Promise<void> {
+    const item = this.subtaskOf.get(String(task.id));
+    if (!item) {
+      await this.o.repository.update(
+        task.id,
+        { ...patch, ...(updatedAt ? { updatedAt } : {}) },
+        { tag: this.o.tag, source: "sync" },
+      );
+      return;
+    }
+    const parent = await this.o.repository.findById(item.parent.id, { tag: this.o.tag });
+    if (!parent) return;
+    const subtasks = parent.subtasks.map((subtask) =>
+      String(subtask.id) === String(item.subtaskId)
+        ? {
+            ...subtask,
+            ...(patch.title !== undefined ? { title: patch.title } : {}),
+            ...(patch.description !== undefined ? { description: patch.description } : {}),
+            ...(patch.status !== undefined ? { status: patch.status } : {}),
+          }
+        : subtask,
+    );
+    await this.o.repository.update(
+      parent.id,
+      { subtasks },
+      { tag: this.o.tag, touch: false, source: "sync" },
+    );
   }
 
   private localFields(task: Task): CanonicalFields {
+    if (this.isSubtask(task)) {
+      // Subtasks have no priority, and their dependencies are on siblings: neither syncs.
+      return { ...taskToCanonical(task, this.syncIdByTaskId), priority: null, blockedBy: [] };
+    }
     return taskToCanonical(task, this.syncIdByTaskId);
   }
 
@@ -200,11 +295,12 @@ class EngineRun {
       // A tracker without a priority on this issue does not mean "clear it locally".
       priority: issue.priority ?? fallback.priority,
       parent: undefined,
-      blockedBy: issue.blockedByExternalIds
+      blockedBy: (issue.blockedByExternalIds
         ? issue.blockedByExternalIds
             .map((externalId) => this.activeByExternalId(externalId)?.syncId)
             .filter((syncId): syncId is string => syncId !== undefined)
-        : issue.blockedBy,
+        : issue.blockedBy
+      ).filter((syncId) => !this.isSubtaskSyncId(syncId)),
     };
   }
 
@@ -242,8 +338,17 @@ class EngineRun {
     return out;
   }
 
-  /** Fields this adapter can carry. Parent is excluded until native subtasks land. */
-  private mergeableFields(): CanonicalFieldName[] {
+  private isSubtaskSyncId(syncId: string): boolean {
+    const item = this.taskBySyncId.get(syncId);
+    return item !== undefined && this.isSubtask(item);
+  }
+
+  /**
+   * Fields this adapter can carry. Parent is set when a subtask's issue is created and is not
+   * merged afterwards; subtasks also have no priority or blockers.
+   */
+  private mergeableFields(task?: Task): CanonicalFieldName[] {
+    if (task && this.isSubtask(task)) return ["title", "description", "status"];
     const caps = this.o.adapter.capabilities;
     const relations = caps.dependencies && this.o.adapter.setRelations !== undefined;
     return CANONICAL_FIELD_NAMES.filter((field) => {
@@ -292,7 +397,7 @@ class EngineRun {
       remote !== undefined &&
       remote.version !== binding.remoteVersion &&
       !this.isStale(remote.version, binding.remoteVersion);
-    const fields = this.mergeableFields();
+    const fields = this.mergeableFields(task);
     const merged = mergeFields({
       local,
       remote: remoteChanged
@@ -325,11 +430,7 @@ class EngineRun {
     if (Object.keys(merged.pull).length > 0) {
       const patch = this.taskPatch(merged.pull);
       if (Object.keys(patch).length > 0 && !this.dryRun) {
-        await this.o.repository.update(
-          task.id,
-          { ...patch, updatedAt: remote?.updatedAt },
-          { tag: this.o.tag, source: "sync" },
-        );
+        await this.writeLocal(task, patch, remote?.updatedAt);
       }
       this.record("pull", task, key, Object.keys(merged.pull));
     }
@@ -420,6 +521,15 @@ class EngineRun {
     }
     let created: RemoteIssue | undefined;
 
+    // A subtask's issue is created under its task's issue.
+    const parentItem = this.subtaskOf.get(String(task.id));
+    const parentRef = parentItem
+      ? this.activeBySyncId(this.syncIdByTaskId.get(String(parentItem.parent.id)) ?? "")
+      : undefined;
+    if (!existing && parentItem && !parentRef) {
+      throw new Error(`task ${parentItem.parent.id} has no issue yet, so its subtask waits`);
+    }
+
     if (!existing) {
       this.save({
         target: this.o.target,
@@ -441,6 +551,7 @@ class EngineRun {
           syncId,
           blockedBy: [],
           parent: undefined,
+          ...(parentRef ? { parentRef } : {}),
           source: task,
         });
       } catch (error) {
@@ -542,13 +653,7 @@ class EngineRun {
       !CLOSED.has(task.status) &&
       this.direction !== "push"
     ) {
-      if (!this.dryRun) {
-        await this.o.repository.update(
-          task.id,
-          { status: "cancelled" },
-          { tag: this.o.tag, source: "sync" },
-        );
-      }
+      if (!this.dryRun) await this.writeLocal(task, { status: "cancelled" });
     }
     this.save({
       ...binding,
@@ -631,6 +736,10 @@ class EngineRun {
       for (const task of await this.o.repository.findAll({ tag })) {
         const syncId = getSyncId(task);
         if (syncId) found.set(syncId, tag);
+        for (const subtask of task.subtasks) {
+          const subId = subtask.metadata?.syncId;
+          if (typeof subId === "string" && subId) found.set(subId, tag);
+        }
       }
     }
     return found;
@@ -677,8 +786,93 @@ class EngineRun {
         continue;
       }
 
+      // A child of a synced task's issue becomes a subtask of that task.
+      const parent = issue.parentRef ? this.topLevelTaskFor(issue.parentRef) : undefined;
+      if (parent && this.o.adapter.capabilities.subtasks) {
+        await this.importSubtask(issue, parent);
+        continue;
+      }
       await this.importIssue(issue);
     }
+  }
+
+  private topLevelTaskFor(ref: { externalId: string; externalKey?: string }): Task | undefined {
+    const binding = this.state.bindings.find(
+      (candidate) =>
+        candidate.target === this.o.target &&
+        candidate.tag === this.o.tag &&
+        candidate.state === "active" &&
+        (candidate.externalId === ref.externalId ||
+          (ref.externalKey !== undefined && candidate.externalKey === ref.externalKey)),
+    );
+    const task = binding?.syncId ? this.taskBySyncId.get(binding.syncId) : undefined;
+    return task && !this.isSubtask(task) ? task : undefined;
+  }
+
+  private async importSubtask(issue: RemoteIssue, parentTask: Task): Promise<void> {
+    const syncId = issue.syncId ?? this.newSyncId();
+    const fresh = this.dryRun
+      ? parentTask
+      : ((await this.o.repository.findById(parentTask.id, { tag: this.o.tag })) ?? parentTask);
+    const numeric = fresh.subtasks
+      .map((subtask) => Number(subtask.id))
+      .filter((id) => Number.isFinite(id));
+    const subtaskId = numeric.length === 0 ? 1 : Math.max(...numeric) + 1;
+    const subtask: Subtask = {
+      id: subtaskId,
+      title: issue.title,
+      description: issue.description,
+      details: "",
+      status: issue.status,
+      dependencies: [],
+      metadata: { syncId, importedFrom: issue.url },
+    };
+    if (!this.dryRun) {
+      await this.o.repository.update(
+        fresh.id,
+        { subtasks: [...fresh.subtasks, subtask] },
+        { tag: this.o.tag, touch: false, source: "sync" },
+      );
+    }
+    const key = subtaskKey(parentTask.id, subtaskId);
+    const item: Task = {
+      id: key,
+      title: subtask.title,
+      description: subtask.description,
+      details: "",
+      testStrategy: "",
+      status: subtask.status,
+      priority: parentTask.priority,
+      dependencies: [],
+      subtasks: [],
+      metadata: subtask.metadata,
+    };
+    this.subtaskOf.set(key, { parent: parentTask, subtaskId });
+    this.syncIdByTaskId.set(key, syncId);
+    this.taskBySyncId.set(syncId, item);
+    const base = this.localFields(item);
+    this.save({
+      target: this.o.target,
+      provider: this.o.adapter.provider,
+      tag: this.o.tag,
+      taskId: key,
+      syncId,
+      externalId: issue.externalId,
+      externalKey: issue.externalKey,
+      url: issue.url,
+      remoteVersion: issue.version,
+      base: { ...base, nativeStatus: issue.nativeStatus },
+      baseHash: hashFields(base),
+      state: "active",
+      lastSyncedAt: this.now(),
+    });
+    this.record(
+      "import",
+      item,
+      issue.externalKey ?? issue.externalId,
+      undefined,
+      `subtask of task ${parentTask.id}`,
+    );
   }
 
   private async importIssue(issue: RemoteIssue): Promise<void> {
@@ -788,8 +982,9 @@ class EngineRun {
 
   private dependenciesFor(blockedBy: string[]): Task["dependencies"] {
     return blockedBy
-      .map((syncId) => this.taskBySyncId.get(syncId)?.id)
-      .filter((id): id is Task["id"] => id !== undefined);
+      .map((syncId) => this.taskBySyncId.get(syncId))
+      .filter((task): task is Task => task !== undefined && !this.isSubtask(task))
+      .map((task) => task.id);
   }
 
   private bindingFor(syncId: string, taskId: string): Binding | undefined {
@@ -886,7 +1081,9 @@ class EngineRun {
         return;
       }
       if (error instanceof RemoteNotFoundError && taskId !== undefined) {
-        const task = this.tasks.find((candidate) => String(candidate.id) === taskId);
+        const task = [...this.tasks, ...this.subtaskItems].find(
+          (candidate) => String(candidate.id) === taskId,
+        );
         const syncId = this.syncIdByTaskId.get(taskId);
         const binding = syncId ? this.bindingFor(syncId, taskId) : undefined;
         if (binding && binding.state === "active") {
@@ -902,6 +1099,11 @@ class EngineRun {
       });
     }
   }
+}
+
+/** The binding key of a subtask: "taskId.subtaskId", as ImpCom writes subtask ids. */
+function subtaskKey(taskId: Task["id"], subtaskId: Subtask["id"]): string {
+  return `${taskId}.${subtaskId}`;
 }
 
 function withoutRelations(push: Partial<CanonicalFields>): Partial<CanonicalFields> {

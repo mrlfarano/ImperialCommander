@@ -74,7 +74,7 @@ export class GitHubAdapter implements TrackerAdapter {
     update: true,
     statuses: "open-closed",
     priority: "label",
-    subtasks: false,
+    subtasks: true,
     dependencies: true,
     comments: false,
   };
@@ -85,6 +85,8 @@ export class GitHubAdapter implements TrackerAdapter {
   /** Labels known to exist, per repo. Missing ones are created before they are applied. */
   private readonly knownLabels = new Map<string, Set<string>>();
   private login?: string | null;
+  /** False once GitHub answers that sub-issues do not exist here. */
+  private subIssues = true;
   /** `<since> <etag>` of the first listing page, saved in the cursor for the next run. */
   private listingEtag?: string;
   /** Status through a Projects v2 field instead of labels, when options.status says so. */
@@ -240,6 +242,7 @@ export class GitHubAdapter implements TrackerAdapter {
         }
         throw error;
       });
+    if (draft.parentRef) await this.linkSubIssue(draft.parentRef, issue);
     const item =
       this.project && issue.node_id
         ? await this.project.set(issue.node_id, draft.status)
@@ -487,6 +490,22 @@ export class GitHubAdapter implements TrackerAdapter {
       }
       throw error;
     }
+  }
+
+  /**
+   * Hangs a new issue under its parent as a sub-issue. The issue already exists, so a refusal
+   * leaves it standing on its own rather than failing the create; a GitHub without sub-issues
+   * (404/410) turns the link off for the rest of the run.
+   */
+  private async linkSubIssue(parent: RemoteRef, issue: GitHubIssue): Promise<void> {
+    if (!this.subIssues) return;
+    const { repo, number } = this.address(parent);
+    await this.client
+      .post(`/repos/${repo}/issues/${number}/sub_issues`, { sub_issue_id: issue.id })
+      .catch((error: unknown) => {
+        if (!(error instanceof GitHubApiError)) throw error;
+        if (error.status === 404 || error.status === 410) this.subIssues = false;
+      });
   }
 
   private address(ref: RemoteRef): { repo: string; number: number } {
