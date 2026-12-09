@@ -18,6 +18,7 @@ export interface ExpandResult {
   task: Task;
   created: number;
   skipped: boolean;
+  skipReason?: "existing" | "atomic";
 }
 
 export async function expandTask(
@@ -31,7 +32,7 @@ export async function expandTask(
   }
 
   if (task.subtasks.length > 0 && !options.force) {
-    return { task, created: 0, skipped: true };
+    return { task, created: 0, skipped: true, skipReason: "existing" };
   }
 
   const count = resolveSubtaskCount({
@@ -39,6 +40,9 @@ export async function expandTask(
     recommendedSubtasks: task.complexity?.recommendedSubtasks,
     defaultSubtasks: options.defaultSubtasks,
   });
+  if (count === 0) {
+    return { task, created: 0, skipped: true, skipReason: "atomic" };
+  }
   const prompt = options.prompt ?? `Expand ${task.title}`;
   const subtasks = Array.from({ length: count }, (_, index) =>
     createSubtask(index + 1, task, prompt, task.complexity?.reasoning),

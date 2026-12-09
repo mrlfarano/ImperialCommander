@@ -57,6 +57,18 @@ describe("task expansion", () => {
     expect(result.task.subtasks[0].details).toContain("Embedded reasoning");
   });
 
+  it("preserves existing subtasks when a zero recommendation skips forced expansion", async () => {
+    await expandTask(repository, { id: 1, num: 1 });
+    await repository.update(1, {
+      complexity: { score: 1, level: "low", recommendedSubtasks: 0, reasoning: "Atomic" },
+    });
+    const update = vi.spyOn(repository, "update");
+    const result = await expandTask(repository, { id: 1, force: true });
+    expect(result.skipped).toBe(true);
+    expect(result.task.subtasks).toHaveLength(1);
+    expect(update).not.toHaveBeenCalled();
+  });
+
   it("expands all pending tasks only", async () => {
     await expect(expandAllTasks(repository, { num: 1 })).resolves.toHaveLength(1);
   });

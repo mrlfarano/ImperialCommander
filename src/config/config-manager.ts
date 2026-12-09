@@ -105,7 +105,7 @@ export const defaultConfig: ProjectConfig = {
   global: {
     responseLanguage: "English",
     logLevel: "info",
-    telemetryEnabled: true,
+    telemetryEnabled: false,
   },
   storage: {
     type: "file",

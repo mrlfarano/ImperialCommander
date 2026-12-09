@@ -1,18 +1,29 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { defaultConfig } from "../config/config-manager.js";
 import {
   DEFAULT_CONFIG_DIR_NAME,
   resolveProjectConfigDir,
   resolveProjectConfigPath,
+  resolveRuntimeStatePath,
 } from "../config/paths.js";
-import { createDefaultRuntimeState, setRuntimeState } from "../state/runtime-state.js";
+import { createDefaultRuntimeState } from "../state/runtime-state.js";
+
+import { readTaskMasterStore } from "../storage/task-master-import.js";
+import {
+  type TaskStore,
+  createTaskStoreFile,
+  resolveTaskStorePath,
+} from "../storage/task-store.js";
 
 export interface InitCommandOptions {
   projectRoot?: string;
   name?: string;
   description?: string;
   dryRun?: boolean;
+  fromTaskMaster?: boolean | string;
+  minimal?: boolean;
+  importTag?: string;
   storeTasksInVcs?: boolean;
   forceInitGit?: boolean;
   skipGit?: boolean;
@@ -75,7 +86,8 @@ export async function runInitCommand(options: InitCommandOptions = {}): Promise<
   const dryRun = options.dryRun === true;
   const log = options.log ?? (() => {});
   const configDir = resolveProjectConfigDir({ projectRoot });
-  const projectName = options.name ?? "Imperial Commander Project";
+  const projectName =
+    options.name ?? (basename(resolve(projectRoot)) || "Imperial Commander Project");
   const projectDescription =
     options.description ?? "AI-driven development task orchestration project";
 
@@ -102,12 +114,32 @@ export async function runInitCommand(options: InitCommandOptions = {}): Promise<
     created.push(path);
   }
 
+  let importedStore: TaskStore | undefined;
+  const dest = resolveTaskStorePath({ projectRoot });
+  if (options.importTag !== undefined && !options.fromTaskMaster)
+    throw new Error("--import-tag requires --from-task-master.");
+  if (options.fromTaskMaster) {
+    const source = resolve(
+      projectRoot,
+      typeof options.fromTaskMaster === "string"
+        ? options.fromTaskMaster
+        : ".taskmaster/tasks/tasks.json",
+    );
+    if (await fileExists(dest))
+      throw new Error(`Task store already exists at ${dest}. Import requires a new store.`);
+    importedStore = await readTaskMasterStore(source, options.now, options.importTag);
+    const tags = Object.values(importedStore);
+    actions.push(
+      `import ${tags.reduce((count, entry) => count + entry.tasks.length, 0)} tasks across ${tags.length} tags from ${source}`,
+    );
+  }
+
   for (const directory of [
     configDir,
     join(configDir, "tasks"),
-    join(configDir, "docs"),
-    join(configDir, "reports"),
-    join(configDir, "templates"),
+    ...(options.minimal
+      ? []
+      : ["docs", "reports", "templates"].map((name) => join(configDir, name))),
   ]) {
     await createDirectory(directory);
   }
@@ -117,17 +149,26 @@ export async function runInitCommand(options: InitCommandOptions = {}): Promise<
     `${JSON.stringify(buildInitialConfig(projectName, projectDescription, options), null, 2)}\n`,
   );
 
-  if (!dryRun) {
-    await setRuntimeState(createDefaultRuntimeState(options.now), { projectRoot });
-  } else {
-    actions.push("write runtime state");
-  }
+  await writeFileIfMissing(
+    resolveRuntimeStatePath({ projectRoot }),
+    `${JSON.stringify(createDefaultRuntimeState(options.now), null, 2)}\n`,
+  );
 
-  await writeFileIfMissing(join(configDir, "templates", "spec-simple.md"), simpleSpecTemplate);
-  await writeFileIfMissing(join(configDir, "templates", "spec-structured.md"), complexSpecTemplate);
-  await writeFileIfMissing(join(projectRoot, ".env.example"), defaultEnvExample());
-  await writeReadme(projectRoot, dryRun, actions, created, skipped);
+  if (!options.minimal) {
+    await writeFileIfMissing(join(configDir, "templates", "spec-simple.md"), simpleSpecTemplate);
+    await writeFileIfMissing(
+      join(configDir, "templates", "spec-structured.md"),
+      complexSpecTemplate,
+    );
+    await writeFileIfMissing(join(projectRoot, ".env.example"), defaultEnvExample());
+    await writeReadme(projectRoot, dryRun, actions, created, skipped);
+  }
   await mergeGitignore(projectRoot, options.storeTasksInVcs !== false, dryRun, actions, created);
+
+  if (importedStore) {
+    if (!dryRun) await createTaskStoreFile(dest, importedStore);
+    created.push(dest);
+  }
 
   if (options.skipGit) {
     actions.push("skip git init");
@@ -191,6 +232,11 @@ function slugify(value: string): string {
   );
 }
 
+const projectReadme = `# Imperial Commander
+
+This project is configured for AI-driven task orchestration.
+`;
+
 async function writeReadme(
   projectRoot: string,
   dryRun: boolean,
@@ -200,7 +246,11 @@ async function writeReadme(
 ): Promise<void> {
   const readmePath = join(projectRoot, "README.md");
   const systemReadmePath = join(projectRoot, "IMPERIAL_COMMANDER.md");
-  const target = (await fileExists(readmePath)) ? systemReadmePath : readmePath;
+  const existingReadme = await readOptionalFile(readmePath);
+  const target =
+    existingReadme !== undefined && existingReadme !== projectReadme
+      ? systemReadmePath
+      : readmePath;
 
   if (await fileExists(target)) {
     skipped.push(target);
@@ -210,14 +260,7 @@ async function writeReadme(
 
   actions.push(`write file ${target}`);
   if (!dryRun) {
-    await writeFile(
-      target,
-      `# Imperial Commander
-
-This project is configured for AI-driven task orchestration.
-`,
-      "utf8",
-    );
+    await writeFile(target, projectReadme, "utf8");
   }
   created.push(target);
 }
@@ -232,7 +275,8 @@ async function mergeGitignore(
   const path = join(projectRoot, ".gitignore");
   const entries = storeTasksInVcs ? taskTrackedIgnoreEntries : taskUntrackedIgnoreEntries;
   const existing = (await readOptionalFile(path)) ?? "";
-  const missing = entries.filter((entry) => !existing.includes(entry));
+  const lines = new Set(existing.split(/\r?\n/));
+  const missing = entries.filter((entry) => !lines.has(entry));
 
   if (missing.length === 0) {
     actions.push(`skip existing ignore entries ${path}`);

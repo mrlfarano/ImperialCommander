@@ -24,6 +24,7 @@ describe("init command", () => {
     const config = JSON.parse(await readFile(resolveProjectConfigPath({ projectRoot }), "utf8"));
     const state = JSON.parse(await readFile(resolveRuntimeStatePath({ projectRoot }), "utf8"));
 
+    expect(config.global.telemetryEnabled).toBe(false);
     expect(config.project.name).toBe("Custom Project");
     expect(config.project.description).toBe("Custom description");
     expect(state.currentTag).toBe("master");
@@ -62,7 +63,12 @@ describe("init command", () => {
 
   it("is idempotent and does not overwrite config on rerun", async () => {
     await runInitCommand({ projectRoot, name: "First" });
+    const path = resolveRuntimeStatePath({ projectRoot });
+    const before = JSON.parse(await readFile(path, "utf8"));
+    before.currentTag = "release";
+    await writeFile(path, JSON.stringify(before));
     await runInitCommand({ projectRoot, name: "Second" });
+    expect(JSON.parse(await readFile(path, "utf8"))).toEqual(before);
 
     const config = JSON.parse(await readFile(resolveProjectConfigPath({ projectRoot }), "utf8"));
     expect(config.project.name).toBe("First");

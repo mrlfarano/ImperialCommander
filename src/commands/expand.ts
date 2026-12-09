@@ -24,6 +24,8 @@ export async function expandCommand(options: ExpandCommandOptions = {}): Promise
     tag: options.tag,
   });
 
+  if (result.skipReason === "atomic")
+    return `Skipped task ${String(result.task.id)} (zero subtasks requested or recommended).`;
   return result.skipped
     ? `Task ${String(result.task.id)} already has subtasks.`
     : `Expanded task ${String(result.task.id)} with ${result.created} subtasks.`;
@@ -41,5 +43,5 @@ export async function expandAllCommand(
   });
   const created = results.reduce((total, result) => total + result.created, 0);
   const skipped = results.filter((result) => result.skipped).length;
-  return `Expanded ${results.length} tasks with ${created} subtasks (${skipped} skipped).`;
+  return `Expanded ${results.length - skipped} tasks with ${created} subtasks (${skipped} skipped).`;
 }

@@ -18,9 +18,10 @@ export function parseCsvIds(value: string | undefined): Array<Task["id"]> {
 }
 
 export function nextTaskId(tasks: Task[]): number {
-  const numericIds = tasks
-    .map((task) => task.id)
-    .filter((id): id is number => typeof id === "number");
-
-  return numericIds.length === 0 ? 1 : Math.max(...numericIds) + 1;
+  let highest = 0;
+  for (const { id } of tasks) {
+    if (typeof id === "number" || /^[1-9]\d*$/.test(id)) highest = Math.max(highest, Number(id));
+  }
+  if (!Number.isSafeInteger(highest + 1)) throw new Error("Numeric task IDs exhausted.");
+  return highest + 1;
 }
