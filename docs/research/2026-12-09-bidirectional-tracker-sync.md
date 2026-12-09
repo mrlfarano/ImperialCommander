@@ -306,6 +306,8 @@ Each adapter gets a request scheduler:
 
 A first push of a large tag to GitHub can hit the 500 creates/hour cap. The run must stop cleanly, keep its `pending-create` bindings, and resume on the next invocation.
 
+*Implementation note (tracker-sync 9):* `src/sync/http/scheduler.ts` holds the shared `RequestScheduler` (serial writes, global and per-key sliding windows, 429/503 retries with Retry-After or 2 s × 2ⁿ × 0.7–1.3 backoff, 4 retries, at most 60 s per wait) and `RateLimitError`. `src/sync/jira/client.ts` adds the Jira client. It uses Basic auth. Its `gateway` option is `auto` by default: look up the cloudId from `/_edge/tenant_info` (or take `options.cloudId`), probe `/rest/api/3/myself` through the gateway, and fall back to the site URL on 401/403/404. Writes per issue are limited to 20 per 2 s and 100 per 30 s. A 429 that is still failing after the retries becomes `RateLimitError`. Only GETs are repeated after a dropped connection.
+
 ### 4.10 CLI and MCP surface
 
 - `impcom sync` (extended): `--target`, `--tag`, `--all-tags`, `--direction`, `--dry-run` / `--write`, `--json`.
