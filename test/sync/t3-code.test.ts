@@ -86,6 +86,122 @@ describe("T3 Code sync", () => {
     expect(again.mappings).toEqual([expect.objectContaining({ taskId: "2", externalId: "thr_2" })]);
   });
 
+  it("keeps mappings for threads already launched when a later launch fails", async () => {
+    await repository.create(task(4, { dependencies: [1] }));
+    let calls = 0;
+    const flaky: SyncCommandRunner = async () => {
+      calls += 1;
+      return calls === 1
+        ? result(JSON.stringify({ id: "thr_2" }))
+        : { exitCode: 1, stdout: "", stderr: "rate limited" };
+    };
+    const options = { provider: "t3-code" as const, projectRoot: root, dryRun: false };
+    await expect(runExternalSync(repository, { ...options, commandRunner: flaky })).rejects.toThrow(
+      /rate limited/,
+    );
+
+    const launched: string[][] = [];
+    await runExternalSync(repository, {
+      ...options,
+      commandRunner: async (_command, args) => {
+        launched.push(args);
+        return result(JSON.stringify({ id: "thr_4" }));
+      },
+    });
+    // Only the task that failed is launched on retry; task 2 is not duplicated.
+    expect(launched).toHaveLength(1);
+    expect(launched[0]?.[3]).toContain("task 4");
+  });
+
+  it("does not persist or trust dry-run placeholders when dryRun is omitted", async () => {
+    await runExternalSync(repository, { provider: "t3-code", projectRoot: root });
+    await expect(
+      readFile(join(root, ".imperial-commander", "sync-mappings.json")),
+    ).rejects.toThrow();
+
+    const calls: string[][] = [];
+    await runExternalSync(repository, {
+      provider: "t3-code",
+      projectRoot: root,
+      dryRun: false,
+      commandRunner: async (_command, args) => {
+        calls.push(args);
+        return result(JSON.stringify({ id: "thr_2" }));
+      },
+    });
+    expect(calls).toHaveLength(1);
+  });
+
+  it("lets an explicit --dry-run win over --write", async () => {
+    const out = await syncCommand({
+      file: storePath,
+      provider: "t3-code",
+      projectRoot: root,
+      dryRun: true,
+      write: true,
+      json: true,
+      commandRunner: async () => {
+        throw new Error("t3 must not be invoked");
+      },
+    });
+    expect(out).toContain('"dryRun": true');
+  });
+
+  it("only launches pending tasks and treats cancelled dependencies as blocking", async () => {
+    const other = new FileTaskRepository({ storePath: join(root, "other.json") });
+    await other.create(task(1, { status: "cancelled" }));
+    await other.create(task(2, { dependencies: [1] }));
+    await other.create(task(3, { status: "in-progress" }));
+    await other.create(task(4, { status: "review" }));
+    await other.create(task(5, { status: "deferred" }));
+    const calls: string[][] = [];
+    const out = await runExternalSync(other, {
+      provider: "t3-code",
+      projectRoot: root,
+      dryRun: false,
+      scope: "all",
+      commandRunner: async (_command, args) => {
+        calls.push(args);
+        return result("{}");
+      },
+    });
+    expect(out.pushed).toBe(0);
+    expect(calls).toEqual([]);
+  });
+
+  it("scopes thread mappings per tag so overlapping task ids do not collide", async () => {
+    const options = { provider: "t3-code" as const, projectRoot: root, dryRun: false };
+    const ids = ["thr_master", "thr_feat"];
+    const run = (tag: string, repo: FileTaskRepository) =>
+      runExternalSync(repo, {
+        ...options,
+        tag,
+        commandRunner: async () => result(JSON.stringify({ id: ids.shift() })),
+      });
+    await run("master", repository);
+    const feat = new FileTaskRepository({ storePath: join(root, "feat.json"), currentTag: "feat" });
+    await feat.create(task(2), { tag: "feat" });
+    const out = await run("feat", feat);
+    expect(out.mappings.map((m) => [m.tag, m.taskId, m.externalId])).toEqual(
+      expect.arrayContaining([
+        ["master", "2", "thr_master"],
+        ["feat", "2", "thr_feat"],
+      ]),
+    );
+  });
+
+  it("rejects option values that look like flags", async () => {
+    await expect(
+      runExternalSync(repository, {
+        provider: "t3-code",
+        projectRoot: root,
+        dryRun: false,
+        worktreeBase: "--help",
+        commandRunner: async () => result("{}"),
+      }),
+    ).rejects.toThrow(/must not start with/);
+  });
+
   it("accepts a bare thread id when --json output is not structured", async () => {
     const out = await runExternalSync(repository, {
       provider: "t3-code",

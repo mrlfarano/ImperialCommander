@@ -170,8 +170,8 @@ impcom sync --provider t3-code --project-root "$PWD" --worktree main --write
 `t3 thread start` launches a live agent, so the provider is deliberately conservative:
 
 - It is a dry run unless you pass `--write`.
-- The default scope is `ready` (open tasks whose dependencies are done). Pass `--scope open` or `--scope all` to widen it.
-- Each task gets one thread. The thread id is stored in `.imperial-commander/sync-mappings.json`, and re-running never launches a second agent for the same task.
+- Only never-started work is launched: `pending` tasks whose dependencies are all `done` (a cancelled dependency does not unblock). Tasks that are `in-progress`, `review` or `deferred` are never launched, whatever `--scope` says. An explicit `--dry-run` wins over `--write`.
+- Each task gets one thread. The thread id (per tag) is stored in `.imperial-commander/sync-mappings.json`, and re-running never launches a second agent for the same task.
 - The thread prompt carries the task description, details, test strategy and a `set-status` instruction, so the agent reports completion back through the CLI or MCP.
 - Optional: `--t3-provider <id>` and `--t3-model <slug>` choose the agent, and `--t3-command <path>` (or `IMPCOM_T3_COMMAND`) points at the `t3` executable.
 

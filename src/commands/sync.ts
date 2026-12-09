@@ -28,11 +28,16 @@ export interface SyncCommandOptions extends TaskCommandOptions {
 
 export async function syncCommand(options: SyncCommandOptions = {}): Promise<string> {
   const provider = options.provider ?? "local";
-  const repository = new FileTaskRepository({ storePath: options.file, currentTag: options.tag });
+  const repository = new FileTaskRepository({
+    storePath: options.file,
+    currentTag: options.tag,
+    projectRoot: options.projectRoot,
+  });
   const result = await runExternalSync(repository, {
     provider,
     tag: options.tag,
-    dryRun: options.write ? false : (options.dryRun ?? true),
+    // An explicit --dry-run always wins over --write.
+    dryRun: options.dryRun === true ? true : !options.write,
     projectRoot: options.projectRoot,
     mappingPath: options.mappingPath,
     board: options.board,

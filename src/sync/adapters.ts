@@ -378,7 +378,7 @@ class T3CodeSyncAdapter implements SyncAdapter {
   private readonly worktreeBase?: string;
   private readonly t3Provider?: string;
   private readonly t3Model?: string;
-  private readonly known: ReadonlyMap<string, string>;
+  private known: ReadonlyMap<string, string>;
   private readonly commandRunner: SyncCommandRunner;
 
   constructor(options: SyncAdapterOptions = {}) {
@@ -389,6 +389,15 @@ class T3CodeSyncAdapter implements SyncAdapter {
     this.worktreeBase = options.worktreeBase;
     this.t3Provider = options.t3Provider;
     this.t3Model = options.t3Model;
+    for (const [name, value] of [
+      ["--worktree", this.worktreeBase],
+      ["--t3-provider", this.t3Provider],
+      ["--t3-model", this.t3Model],
+    ] as const) {
+      if (value?.startsWith("-")) {
+        throw new Error(`${name} must not start with "-": ${value}`);
+      }
+    }
     this.known = options.knownMappings ?? new Map();
     this.commandRunner = options.commandRunner ?? defaultCommandRunner;
   }
@@ -431,6 +440,7 @@ class T3CodeSyncAdapter implements SyncAdapter {
         `Could not determine T3 Code thread id for Imperial task ${String(task.id)}.`,
       );
     }
+    this.known = new Map(this.known).set(String(task.id), threadId);
     return { externalId: threadId, title, status: task.status, url: this.threadUrl(threadId) };
   }
 
@@ -464,7 +474,7 @@ class T3CodeSyncAdapter implements SyncAdapter {
     lines.push(
       "",
       "## Workflow",
-      `When finished, run \`impcom --tag ${this.tag} set-status ${String(task.id)} done\` (or use the Imperial Commander MCP \`set-status\` tool).`,
+      `When finished, run \`impcom --tag ${shellQuote(this.tag)} set-status ${String(task.id)} done\` (or use the Imperial Commander MCP \`set-status\` tool).`,
     );
     return lines.join("\n");
   }
@@ -474,13 +484,26 @@ class T3CodeSyncAdapter implements SyncAdapter {
   }
 }
 
+function shellQuote(value: string): string {
+  return /^[\w.-]+$/.test(value) ? value : `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
 function taskThreadTitle(task: Task): string {
   return `IC#${String(task.id)} — ${task.title}`.slice(0, 240);
 }
 
 function extractThreadId(stdout: string): string | undefined {
-  const payload = extractJson(stdout);
-  if (isRecord(payload)) {
+  const candidates = [extractJson(stdout)];
+  // Tolerate log lines before the payload: also try each line that starts a JSON object.
+  for (const line of stdout.split("\n")) {
+    if (line.trimStart().startsWith("{")) {
+      candidates.push(extractJson(line));
+    }
+  }
+  for (const payload of candidates) {
+    if (!isRecord(payload) || Array.isArray(payload)) {
+      continue;
+    }
     const direct = payload.threadId ?? payload.thread_id ?? payload.id;
     if (typeof direct === "string" && direct) {
       return direct;
@@ -489,9 +512,11 @@ function extractThreadId(stdout: string): string | undefined {
       return payload.thread.id;
     }
   }
-  // `t3 thread start` without --json prints the bare thread id.
+  // `t3 thread start` without structured output prints the bare thread id.
   const bare = stdout.trim();
-  return /^[\w-]+$/.test(bare) ? bare : undefined;
+  return /^[\w-]+$/.test(bare) && !["null", "true", "false", "ok"].includes(bare)
+    ? bare
+    : undefined;
 }
 
 export function filterTasksForSync(tasks: Task[], scope: SyncScope): Task[] {
