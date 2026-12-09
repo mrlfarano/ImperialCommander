@@ -94,17 +94,20 @@ export class ProjectStatus {
   }
 
   /** The field's options with the status each stands for, for `sync setup`. */
-  async statuses(): Promise<Array<{ name: string; category: "new" | "indeterminate" | "done" }>> {
+  async statuses(): Promise<
+    Array<{ name: string; category: "new" | "indeterminate" | "done"; maps?: TaskStatus }>
+  > {
     const { field } = await this.resolve();
     return field.options.map(({ name }) => {
       const status = this.statusFor(name);
+      const maps = this.recognised(name);
       const category =
         status === "done" || status === "cancelled"
           ? "done"
           : status === "pending" || status === "deferred"
             ? "new"
             : "indeterminate";
-      return { name, category };
+      return maps ? { name, category, maps } : { name, category };
     });
   }
 
@@ -132,7 +135,11 @@ export class ProjectStatus {
 
   /** The local status an option stands for; pending for an unknown option or none. */
   statusFor(option: string | undefined): TaskStatus {
-    if (!option) return "pending";
+    return (option && this.recognised(option)) || "pending";
+  }
+
+  /** The status an option name stands for, or undefined when neither the map nor a known name matches. */
+  private recognised(option: string): TaskStatus | undefined {
     const lower = option.toLowerCase();
     const mapped = (Object.entries(this.statusMap) as [TaskStatus, string][]).find(
       ([, name]) => name.toLowerCase() === lower,
@@ -141,7 +148,7 @@ export class ProjectStatus {
     const named = (Object.entries(OPTION_NAMES) as [TaskStatus, string[]][]).find(([, names]) =>
       names.includes(lower),
     );
-    return named?.[0] ?? "pending";
+    return named?.[0];
   }
 
   /** Every item in the project, with the field's value. Items cannot be ordered by time. */

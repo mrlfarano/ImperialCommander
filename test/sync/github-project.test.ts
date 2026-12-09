@@ -147,12 +147,12 @@ describe("GitHub Projects v2 status", () => {
     const { adapter } = setup();
     const snap = await adapter.discover();
     expect(snap.statuses).toEqual([
-      { name: "Backlog", category: "new" },
-      { name: "Todo", category: "new" },
-      { name: "In Progress", category: "indeterminate" },
-      { name: "In Review", category: "indeterminate" },
-      { name: "Done", category: "done" },
-      { name: "Won't Do", category: "done" },
+      { name: "Backlog", category: "new", maps: "deferred" },
+      { name: "Todo", category: "new", maps: "pending" },
+      { name: "In Progress", category: "indeterminate", maps: "in-progress" },
+      { name: "In Review", category: "indeterminate", maps: "review" },
+      { name: "Done", category: "done", maps: "done" },
+      { name: "Won't Do", category: "done", maps: "cancelled" },
     ]);
   });
 });

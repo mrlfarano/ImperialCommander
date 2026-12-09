@@ -78,13 +78,29 @@ export interface TrackerSnapshot {
   /** The project setup looked at closely (statuses, containers, activity). */
   project?: string;
   projects: Array<{ key: string; name: string }>;
-  statuses: Array<{ name: string; category: "new" | "indeterminate" | "done" }>;
+  /**
+   * Workflow statuses. `maps` is what the adapter already reads the status as without a
+   * statusMap entry (omit it when the adapter maps by well-known names, like Jira).
+   */
+  statuses: Array<{
+    name: string;
+    category: "new" | "indeterminate" | "done";
+    maps?: TaskStatus;
+  }>;
   issueTypes: string[];
   /** Highest first. */
   priorities: string[];
   linkTypes: Array<{ name: string; inward: string; outward: string }>;
-  /** Things a tag could bind to: epics, milestones, projects. */
-  containers: Array<{ kind: "epic" | "milestone" | "project"; key: string; name: string }>;
+  /**
+   * Things a tag could bind to: epics, milestones, projects. `deliverable` marks a container that
+   * holds one piece of work (Linear projects), which setup binds to like an epic.
+   */
+  containers: Array<{
+    kind: "epic" | "milestone" | "project";
+    key: string;
+    name: string;
+    deliverable?: boolean;
+  }>;
   labels: string[];
   /** Recent edits by field: by people, and by this account (ImpCom's own writes). */
   activity: {

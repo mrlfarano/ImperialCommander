@@ -246,12 +246,13 @@ describe("syncTarget and auto-sync", () => {
 
   it("says plainly when a provider has no adapter yet", async () => {
     await writeConfig({
-      lin: { provider: "linear", team: "ENG", tags: { master: { label: "x" } } },
+      gl: { provider: "gitlab", project: "acme/app", tags: { master: { label: "x" } } },
     });
 
-    expect(hasTrackerAdapter("linear")).toBe(false);
+    expect(hasTrackerAdapter("linear")).toBe(true);
+    expect(hasTrackerAdapter("gitlab")).toBe(false);
     await expect(
-      run({ targetName: "lin", env: { processEnv: { LINEAR_API_KEY: "k" } } }),
+      run({ targetName: "gl", env: { processEnv: { GITLAB_TOKEN: "k" } } }),
     ).rejects.toBeInstanceOf(AdapterUnavailableError);
   });
 
