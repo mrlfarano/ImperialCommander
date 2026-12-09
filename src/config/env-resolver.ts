@@ -85,6 +85,17 @@ export function getProviderKeyEnvName(provider: string): string | undefined {
   return providerKeyEnvNames[provider];
 }
 
+/**
+ * Resolves a secret by env var name (process, then session, then .env), ignoring placeholder
+ * values such as "changeme". Used for tracker tokens, whose env var names live in config.
+ */
+export function resolveNamedSecret(
+  envVar: string,
+  options: EnvResolverOptions = {},
+): { value: string; source: "process" | "session" | "dotenv" } | undefined {
+  return resolveEnvValue(envVar, options);
+}
+
 function resolveEnvValue(
   key: string,
   options: EnvResolverOptions,
