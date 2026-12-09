@@ -152,7 +152,11 @@ export interface TrackerAdapter {
   listChanged(scope: ResolvedScope, cursor: Cursor): AsyncIterable<RemoteIssue>;
 
   /** Look up an issue by its marker, so a retried create cannot make a duplicate. */
-  findByMarker(scope: ResolvedScope, syncId: string): Promise<RemoteIssue | undefined>;
+  findByMarker(
+    scope: ResolvedScope,
+    syncId: string,
+    options?: FindByMarkerOptions,
+  ): Promise<RemoteIssue | undefined>;
 
   create(scope: ResolvedScope, draft: RemoteDraft): Promise<RemoteIssue>;
 
@@ -186,11 +190,35 @@ export interface TrackerAdapter {
    */
   roundTrip?(field: "title" | "description", value: string): string;
 
+  /**
+   * True when `seen` is an older read of an issue than `known`. Search indexes can lag a write
+   * (Jira's /search/jql has no read-after-write consistency), so a pull right after a push can
+   * return the issue as it was before. Without this, that stale copy would look like a remote edit
+   * and undo the push. Omit it when versions are not ordered.
+   */
+  isStaleVersion?(seen: string, known: string): boolean;
+
   listComments?(ref: RemoteRef, since?: string): Promise<RemoteComment[]>;
   addComment?(ref: RemoteRef, markdown: string): Promise<void>;
 }
 
 /** The issue no longer exists in the tracker (deleted, or never existed). The engine tombstones it. */
+export interface FindByMarkerOptions {
+  /**
+   * ISO time after which the issue may have been created. When that is recent, an adapter whose
+   * search index lags writes can wait for it to catch up before saying the issue does not exist.
+   */
+  createdAfter?: string;
+}
+
+/** The tracker refused a write outright (validation, permissions), so nothing was created. */
+export class RemoteRejectedError extends Error {
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message, options);
+    this.name = "RemoteRejectedError";
+  }
+}
+
 export class RemoteNotFoundError extends Error {
   constructor(provider: SyncProviderName, ref: string) {
     super(`${provider} issue ${ref} was not found.`);

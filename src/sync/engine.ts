@@ -11,6 +11,7 @@ import {
   type CanonicalFields,
   type RemoteIssue,
   RemoteNotFoundError,
+  RemoteRejectedError,
   type ResolvedScope,
   type TagSelector,
   type TrackerAdapter,
@@ -275,7 +276,10 @@ class EngineRun {
       return;
     }
 
-    const remoteChanged = remote !== undefined && remote.version !== binding.remoteVersion;
+    const remoteChanged =
+      remote !== undefined &&
+      remote.version !== binding.remoteVersion &&
+      !this.isStale(remote.version, binding.remoteVersion);
     const fields = this.mergeableFields();
     const merged = mergeFields({
       local,
@@ -381,7 +385,9 @@ class EngineRun {
       (issue) => issue.syncId === syncId && !issue.archived,
     );
     if (!existing && binding?.state === "pending-create") {
-      existing = await this.o.adapter.findByMarker(this.scope, syncId);
+      existing = await this.o.adapter.findByMarker(this.scope, syncId, {
+        createdAfter: binding.lastSyncedAt,
+      });
     }
     let created: RemoteIssue | undefined;
 
@@ -399,6 +405,7 @@ class EngineRun {
         lastSyncedAt: this.now(),
       });
       await this.persist();
+      const startedAt = this.now();
       try {
         created = await this.o.adapter.create(this.scope, {
           ...local,
@@ -408,8 +415,11 @@ class EngineRun {
           source: task,
         });
       } catch (error) {
+        if (error instanceof RemoteRejectedError) throw error;
         // A timeout can hide a successful create. The marker tells.
-        existing = await this.o.adapter.findByMarker(this.scope, syncId).catch(() => undefined);
+        existing = await this.o.adapter
+          .findByMarker(this.scope, syncId, { createdAfter: startedAt })
+          .catch(() => undefined);
         if (!existing) throw error;
       }
     }
@@ -668,6 +678,12 @@ class EngineRun {
   }
 
   // ── helpers ────────────────────────────────────────────────────────────────
+
+  /** A search result older than what the last sync saw is a lagging index, not a remote edit. */
+  private isStale(seen: string, known: string | undefined): boolean {
+    if (!known || !this.o.adapter.isStaleVersion) return false;
+    return this.o.adapter.isStaleVersion(seen, known);
+  }
 
   private taskPatch(pull: Partial<CanonicalFields>): Partial<Task> {
     const patch: Partial<Task> = {};
