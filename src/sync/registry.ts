@@ -22,6 +22,7 @@ const BUILT_IN: Partial<Record<TrackerProvider, () => Promise<TrackerAdapterFact
   jira: async () => (await import("./jira/index.js")).createJiraAdapter,
   github: async () => (await import("./github/index.js")).createGitHubAdapter,
   linear: async () => (await import("./linear/index.js")).createLinearAdapter,
+  gitlab: async () => (await import("./gitlab/index.js")).createGitLabAdapter,
 };
 
 export function registerTrackerAdapter(
