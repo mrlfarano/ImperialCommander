@@ -490,6 +490,10 @@ export const toolRegistry: Record<string, AgentToolDefinition> = {
       assignee: optionalString(args.assignee),
       goal: booleanArg(args.goal),
       hermesCommand: optionalString(args.hermesCommand),
+      t3Command: optionalString(args.t3Command),
+      worktree: optionalString(args.worktree),
+      t3Provider: optionalString(args.t3Provider),
+      t3Model: optionalString(args.t3Model),
     }),
   ),
   notifications: tool("notifications", true, async (args) =>

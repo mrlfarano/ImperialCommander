@@ -2,7 +2,14 @@ import { spawn } from "node:child_process";
 import { basename, extname, resolve } from "node:path";
 import type { Task } from "../schemas/index.js";
 
-export type SyncProviderName = "github" | "linear" | "jira" | "gitlab" | "local" | "hermes-kanban";
+export type SyncProviderName =
+  | "github"
+  | "linear"
+  | "jira"
+  | "gitlab"
+  | "local"
+  | "hermes-kanban"
+  | "t3-code";
 export type SyncScope = "all" | "open" | "ready";
 
 export interface SyncCommandResult {
@@ -22,6 +29,13 @@ export interface SyncAdapterOptions {
   assignee?: string;
   goal?: boolean;
   hermesCommand?: string;
+  t3Command?: string;
+  /** Base branch for `t3 thread start --worktree`; omit to run in the project root. */
+  worktreeBase?: string;
+  t3Provider?: string;
+  t3Model?: string;
+  /** Task id -> external id for tasks this provider already synced (used to avoid re-launching). */
+  knownMappings?: ReadonlyMap<string, string>;
   commandRunner?: SyncCommandRunner;
 }
 
@@ -54,6 +68,9 @@ export function createSyncAdapter(
 ): SyncAdapter {
   if (provider === "hermes-kanban") {
     return new HermesKanbanSyncAdapter(options);
+  }
+  if (provider === "t3-code") {
+    return new T3CodeSyncAdapter(options);
   }
   return new LocalSkeletonSyncAdapter(provider, options.dryRun ?? true);
 }
@@ -350,6 +367,156 @@ class HermesKanbanSyncAdapter implements SyncAdapter {
     }
     return result;
   }
+}
+
+class T3CodeSyncAdapter implements SyncAdapter {
+  readonly provider = "t3-code" as const;
+  readonly dryRun: boolean;
+  private readonly projectRoot: string;
+  private readonly tag: string;
+  private readonly t3Command: string;
+  private readonly worktreeBase?: string;
+  private readonly t3Provider?: string;
+  private readonly t3Model?: string;
+  private known: ReadonlyMap<string, string>;
+  private readonly commandRunner: SyncCommandRunner;
+
+  constructor(options: SyncAdapterOptions = {}) {
+    this.dryRun = options.dryRun ?? true;
+    this.projectRoot = resolve(options.projectRoot ?? process.cwd());
+    this.tag = options.tag ?? "master";
+    this.t3Command = options.t3Command ?? process.env.IMPCOM_T3_COMMAND ?? "t3";
+    this.worktreeBase = options.worktreeBase;
+    this.t3Provider = options.t3Provider;
+    this.t3Model = options.t3Model;
+    for (const [name, value] of [
+      ["--worktree", this.worktreeBase],
+      ["--t3-provider", this.t3Provider],
+      ["--t3-model", this.t3Model],
+    ] as const) {
+      if (value?.startsWith("-")) {
+        throw new Error(`${name} must not start with "-": ${value}`);
+      }
+    }
+    this.known = options.knownMappings ?? new Map();
+    this.commandRunner = options.commandRunner ?? defaultCommandRunner;
+  }
+
+  async push(task: Task): Promise<ExternalSyncItem> {
+    const title = taskThreadTitle(task);
+    const existing = this.known.get(String(task.id));
+    if (existing) {
+      // A thread already exists for this task; never launch a second agent.
+      return { externalId: existing, title, status: task.status, url: this.threadUrl(existing) };
+    }
+
+    if (this.dryRun) {
+      const id = `dryrun-${String(task.id)}`;
+      return { externalId: id, title, status: task.status, url: this.threadUrl(id) };
+    }
+
+    const args = ["thread", "start", this.projectRoot, this.renderPrompt(task), "--title", title];
+    if (this.worktreeBase) {
+      args.push("--worktree", this.worktreeBase);
+    }
+    if (this.t3Provider) {
+      args.push("--provider", this.t3Provider);
+    }
+    if (this.t3Model) {
+      args.push("--model", this.t3Model);
+    }
+    args.push("--json");
+
+    const result = await this.commandRunner(this.t3Command, args);
+    if (result.exitCode !== 0) {
+      throw new Error(
+        `T3 Code command failed: ${this.t3Command} thread start (task ${String(task.id)})\n${result.stderr}`,
+      );
+    }
+
+    const threadId = extractThreadId(result.stdout);
+    if (!threadId) {
+      throw new Error(
+        `Could not determine T3 Code thread id for Imperial task ${String(task.id)}.`,
+      );
+    }
+    this.known = new Map(this.known).set(String(task.id), threadId);
+    return { externalId: threadId, title, status: task.status, url: this.threadUrl(threadId) };
+  }
+
+  async pull(): Promise<ExternalSyncItem[]> {
+    return [];
+  }
+
+  private renderPrompt(task: Task): string {
+    const lines = [
+      `You are working on Imperial Commander task ${String(task.id)} (tag \`${this.tag}\`): ${task.title}`,
+      "",
+      `Priority: ${task.priority}`,
+      `Dependencies: ${JSON.stringify(task.dependencies)}`,
+      "",
+      "## Description",
+      task.description?.trim() || "(none)",
+      "",
+      "## Implementation details",
+      task.details?.trim() || "(none)",
+      "",
+      "## Test strategy",
+      task.testStrategy?.trim() || "(none)",
+    ];
+    const subtasks = task.subtasks ?? [];
+    if (subtasks.length > 0) {
+      lines.push("", "## Subtasks");
+      for (const subtask of subtasks) {
+        lines.push(`- ${String(subtask.id)} [${subtask.status}] ${subtask.title}`);
+      }
+    }
+    lines.push(
+      "",
+      "## Workflow",
+      `When finished, run \`impcom --tag ${shellQuote(this.tag)} set-status ${String(task.id)} done\` (or use the Imperial Commander MCP \`set-status\` tool).`,
+    );
+    return lines.join("\n");
+  }
+
+  private threadUrl(threadId: string): string {
+    return `t3-code://thread/${threadId}`;
+  }
+}
+
+function shellQuote(value: string): string {
+  return /^[\w.-]+$/.test(value) ? value : `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
+function taskThreadTitle(task: Task): string {
+  return `IC#${String(task.id)} — ${task.title}`.slice(0, 240);
+}
+
+function extractThreadId(stdout: string): string | undefined {
+  const candidates = [extractJson(stdout)];
+  // Tolerate log lines before the payload: also try each line that starts a JSON object.
+  for (const line of stdout.split("\n")) {
+    if (line.trimStart().startsWith("{")) {
+      candidates.push(extractJson(line));
+    }
+  }
+  for (const payload of candidates) {
+    if (!isRecord(payload) || Array.isArray(payload)) {
+      continue;
+    }
+    const direct = payload.threadId ?? payload.thread_id ?? payload.id;
+    if (typeof direct === "string" && direct) {
+      return direct;
+    }
+    if (isRecord(payload.thread) && typeof payload.thread.id === "string") {
+      return payload.thread.id;
+    }
+  }
+  // `t3 thread start` without structured output prints the bare thread id.
+  const bare = stdout.trim();
+  return /^[\w-]+$/.test(bare) && !["null", "true", "false", "ok"].includes(bare)
+    ? bare
+    : undefined;
 }
 
 export function filterTasksForSync(tasks: Task[], scope: SyncScope): Task[] {

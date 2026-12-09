@@ -19,16 +19,25 @@ export interface SyncCommandOptions extends TaskCommandOptions {
   assignee?: string;
   goal?: boolean;
   hermesCommand?: string;
+  t3Command?: string;
+  worktree?: string;
+  t3Provider?: string;
+  t3Model?: string;
   commandRunner?: SyncCommandRunner;
 }
 
 export async function syncCommand(options: SyncCommandOptions = {}): Promise<string> {
   const provider = options.provider ?? "local";
-  const repository = new FileTaskRepository({ storePath: options.file, currentTag: options.tag });
+  const repository = new FileTaskRepository({
+    storePath: options.file,
+    currentTag: options.tag,
+    projectRoot: options.projectRoot,
+  });
   const result = await runExternalSync(repository, {
     provider,
     tag: options.tag,
-    dryRun: options.write ? false : (options.dryRun ?? true),
+    // An explicit --dry-run always wins over --write.
+    dryRun: options.dryRun === true ? true : !options.write,
     projectRoot: options.projectRoot,
     mappingPath: options.mappingPath,
     board: options.board,
@@ -36,6 +45,10 @@ export async function syncCommand(options: SyncCommandOptions = {}): Promise<str
     assignee: options.assignee,
     goal: options.goal,
     hermesCommand: options.hermesCommand,
+    t3Command: options.t3Command,
+    worktreeBase: options.worktree,
+    t3Provider: options.t3Provider,
+    t3Model: options.t3Model,
     commandRunner: options.commandRunner,
   });
 

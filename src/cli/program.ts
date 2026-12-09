@@ -428,7 +428,7 @@ export function createProgram(): Command {
     .description("Sync tasks to an external read model")
     .option(
       "--provider <provider>",
-      "github, linear, jira, gitlab, local, or hermes-kanban",
+      "github, linear, jira, gitlab, local, hermes-kanban, or t3-code",
       "local",
     )
     .option("--dry-run", "Plan only")
@@ -440,6 +440,10 @@ export function createProgram(): Command {
     .option("--assignee <profile>", "Optional Hermes profile to assign imported cards")
     .option("--goal", "Create assigned Hermes Kanban cards in goal mode")
     .option("--hermes-command <command>", "Hermes executable/path for provider=hermes-kanban")
+    .option("--t3-command <command>", "T3 Code CLI executable/path for provider=t3-code")
+    .option("--worktree <branch>", "Run each T3 Code thread in a worktree off this base branch")
+    .option("--t3-provider <id>", "T3 Code provider instance for launched threads")
+    .option("--t3-model <slug>", "T3 Code model for launched threads")
     .option("--json", "Print JSON")
     .action(async (options: Parameters<typeof syncCommand>[0]) => {
       const globalOptions = collectGlobalOptions(program);
