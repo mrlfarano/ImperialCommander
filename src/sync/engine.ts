@@ -163,7 +163,7 @@ class EngineRun {
           await repository.update(
             task.id,
             { metadata: { ...task.metadata, syncId } },
-            { tag, touch: false },
+            { tag, touch: false, source: "sync" },
           );
         }
       }
@@ -277,9 +277,7 @@ class EngineRun {
         await this.o.repository.update(
           task.id,
           { ...patch, updatedAt: remote?.updatedAt },
-          {
-            tag: this.o.tag,
-          },
+          { tag: this.o.tag, source: "sync" },
         );
       }
       this.record("pull", task, key, Object.keys(merged.pull));
@@ -417,7 +415,11 @@ class EngineRun {
       this.direction !== "push"
     ) {
       if (!this.dryRun) {
-        await this.o.repository.update(task.id, { status: "cancelled" }, { tag: this.o.tag });
+        await this.o.repository.update(
+          task.id,
+          { status: "cancelled" },
+          { tag: this.o.tag, source: "sync" },
+        );
       }
     }
     this.save({
@@ -562,7 +564,7 @@ class EngineRun {
     };
 
     if (!this.dryRun) {
-      await this.o.repository.create(task, { tag: this.o.tag });
+      await this.o.repository.create(task, { tag: this.o.tag, source: "sync" });
     }
     this.tasks.push(task);
     this.syncIdByTaskId.set(String(id), syncId);

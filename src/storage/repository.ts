@@ -19,6 +19,11 @@ export interface RepositoryTagOptions {
    * user edits, so the task's `updatedAt` is left unchanged. Defaults to true.
    */
   touch?: boolean;
+  /**
+   * Who made the write, recorded on the change event and in history. Tracker sync passes "sync"
+   * so auto-sync does not push its own pulled changes back out (echo suppression).
+   */
+  source?: "repository" | "sync";
 }
 
 export interface CreateTagOptions {

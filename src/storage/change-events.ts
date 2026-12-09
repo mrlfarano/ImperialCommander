@@ -20,7 +20,8 @@ export interface StorageChangeEvent {
   before?: TaskStore;
   after?: TaskStore;
   reversible: boolean;
-  source: "repository" | "history" | "watch" | "test";
+  /** "sync" = written by tracker sync applying remote changes; auto-sync must not echo it back. */
+  source: "repository" | "history" | "watch" | "test" | "sync";
   metadata?: Record<string, unknown>;
 }
 

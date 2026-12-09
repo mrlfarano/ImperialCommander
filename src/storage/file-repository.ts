@@ -62,7 +62,7 @@ export class FileTaskRepository implements TaskRepository {
         before: store,
         after: nextStore,
         reversible: true,
-        source: "repository",
+        source: options.source ?? "repository",
       }),
     );
 
@@ -103,7 +103,7 @@ export class FileTaskRepository implements TaskRepository {
         before: store,
         after: nextStore,
         reversible: true,
-        source: "repository",
+        source: options.source ?? "repository",
         metadata:
           patch.status !== undefined
             ? {
@@ -134,7 +134,7 @@ export class FileTaskRepository implements TaskRepository {
         before: store,
         after: nextStore,
         reversible: true,
-        source: "repository",
+        source: options.source ?? "repository",
       }),
     );
     return true;
@@ -176,7 +176,7 @@ export class FileTaskRepository implements TaskRepository {
         before: source.store,
         after: nextStore,
         reversible: true,
-        source: "repository",
+        source: options.source ?? "repository",
         metadata: { targetTag },
       }),
     );
